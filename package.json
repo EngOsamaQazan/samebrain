@@ -1,0 +1,39 @@
+{
+  "name": "samebrain",
+  "version": "3.0.0",
+  "description": "One memory for Cursor, Claude Code and Codex: shared sessions, tasks, memory and MCP servers across all three tools, for every project.",
+  "license": "MIT",
+  "author": "Osama Qazan (https://github.com/EngOsamaQazan)",
+  "homepage": "https://github.com/EngOsamaQazan/samebrain#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EngOsamaQazan/samebrain.git"
+  },
+  "bugs": {
+    "url": "https://github.com/EngOsamaQazan/samebrain/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "cursor",
+    "codex",
+    "mcp",
+    "ai-agents",
+    "memory",
+    "agents-md"
+  ],
+  "bin": {
+    "samebrain": "bin/samebrain.js"
+  },
+  "files": [
+    "bin/",
+    "INSTALL.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

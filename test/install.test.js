@@ -1,0 +1,77 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const path = require("path");
+const { sandbox, write, json, read, project } = require("./helpers");
+const { parseToml } = require("../bin/samebrain.js");
+
+test("install wires all three tools and keeps what was there", () => {
+  const s = sandbox();
+  write(s.home, ".claude/settings.json", JSON.stringify({ model: "opus", hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo hi" }] }], SessionStart: [{ hooks: [{ type: "command", command: "\"/x/node\" \"/h/.claude/hooks/cursor-bridge.js\" session-start 1" }, { type: "command", command: "echo keep" }] }] } }));
+  write(s.home, ".cursor/hooks.json", JSON.stringify({ version: 1, hooks: { postToolUse: [{ command: "./mine.ps1" }] } }));
+  write(s.home, ".codex/config.toml", 'model = "x"\n\n[sandbox_workspace_write]\nnetwork_access = true\n');
+  write(s.home, ".claude/CLAUDE.md", "# Mine\n");
+  const r = s.run(["install"]);
+  assert.strictEqual(r.code, 0, r.err);
+  const cs = json(s.home, ".claude/settings.json");
+  assert.strictEqual(cs.model, "opus");
+  assert.strictEqual(cs.hooks.PreToolUse[0].hooks[0].command, "echo hi");
+  const ss = cs.hooks.SessionStart.flatMap((g) => g.hooks).map((h) => h.command);
+  assert.ok(ss.includes("echo keep") && !ss.some((c) => c.includes("cursor-bridge")));
+  assert.ok(ss.some((c) => /samebrain\.js" hook session-start --tool claude$/.test(c)));
+  assert.ok(cs.hooks.Stop.flatMap((g) => g.hooks).some((h) => /hook capture --tool claude$/.test(h.command)));
+  assert.ok(cs.permissions.additionalDirectories.some((d) => d.endsWith(".samebrain")));
+  const cur = json(s.home, ".cursor/hooks.json");
+  assert.strictEqual(cur.hooks.postToolUse[0].command, "./mine.ps1");
+  assert.ok(cur.hooks.sessionStart && cur.hooks.afterAgentResponse);
+  const cx = json(s.home, ".codex/hooks.json");
+  assert.strictEqual(cx.hooks.SessionStart[0].matcher, "startup|resume|clear|compact");
+  assert.ok(cx.hooks.Stop);
+  const t = parseToml(read(s.home, ".codex/config.toml")).data;
+  assert.strictEqual(t.sandbox_workspace_write.network_access, true);
+  assert.ok(t.sandbox_workspace_write.writable_roots[0].endsWith(".samebrain"));
+  assert.match(read(s.home, ".claude/CLAUDE.md"), /^# Mine[\s\S]*samebrain:begin/);
+  assert.match(read(s.home, ".codex/AGENTS.md"), /samebrain:begin/);
+  assert.ok(fs.existsSync(s.p(".samebrain/bin/samebrain.js")));
+  // idempotent
+  const before = read(s.home, ".claude/settings.json") + read(s.home, ".codex/config.toml") + read(s.home, ".cursor/hooks.json");
+  s.run(["install"]);
+  assert.strictEqual(read(s.home, ".claude/settings.json") + read(s.home, ".codex/config.toml") + read(s.home, ".cursor/hooks.json"), before);
+  assert.match(s.run(["doctor"]).out, /all good/);
+});
+
+test("Codex permission profiles are left alone", () => {
+  const s = sandbox();
+  write(s.home, ".codex/config.toml", 'default_permissions = "dev"\n\n[permissions.dev.workspace_roots]\n"~/code" = true\n');
+  const before = read(s.home, ".codex/config.toml");
+  assert.match(s.run(["install"]).out, /permission profiles in use/);
+  assert.strictEqual(read(s.home, ".codex/config.toml"), before);
+});
+
+test("uninstall removes everything samebrain added and nothing else", () => {
+  const s = sandbox();
+  write(s.home, ".claude/settings.json", JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo keep" }] }] } }));
+  write(s.home, ".codex/config.toml", '[sandbox_workspace_write]\nwritable_roots = ["/keep"]\n');
+  s.run(["install"]); s.run(["uninstall"]);
+  const cs = json(s.home, ".claude/settings.json");
+  assert.deepStrictEqual(cs, { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo keep" }] }] } });
+  assert.deepStrictEqual(parseToml(read(s.home, ".codex/config.toml")).data.sandbox_workspace_write.writable_roots, ["/keep"]);
+  assert.ok(!read(s.home, ".codex/AGENTS.md").includes("samebrain"));
+});
+
+test("an ai-hub 2.x installation is migrated", () => {
+  const s = sandbox();
+  write(s.home, ".ai-hub/config.json", JSON.stringify({ lang: "ar", mcp: { exclude: ["kiwi-com"] } }));
+  write(s.home, ".ai-hub/memory/decisions/2026-01-01-x.md", "x");
+  write(s.home, ".claude/settings.json", JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "\"/n/node\" \"/h/.ai-hub/bin/hub.js\" hook session-start --tool claude" }] }] } }));
+  write(s.home, ".claude/CLAUDE.md", "<!-- ai-hub:begin (managed by hub.js install) -->\nold\n<!-- ai-hub:end -->\n");
+  const out = s.run(["install"]).out;
+  assert.match(out, /migrated settings/);
+  assert.strictEqual(json(s.home, ".samebrain/config.json").lang, "ar");
+  assert.ok(fs.existsSync(s.p(".samebrain/memory/decisions/2026-01-01-x.md")));
+  const cmds = json(s.home, ".claude/settings.json").hooks.SessionStart.flatMap((g) => g.hooks).map((h) => h.command);
+  assert.ok(!cmds.some((c) => c.includes("hub.js")));
+  const md = read(s.home, ".claude/CLAUDE.md");
+  assert.ok(!md.includes("ai-hub:begin") && md.includes("samebrain:begin") && md.includes("ذاكرة مشتركة"));
+});
