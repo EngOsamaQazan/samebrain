@@ -35,8 +35,10 @@ const exists = (p) => { try { fs.accessSync(p); return true; } catch { return fa
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const readText = (p) => fs.readFileSync(p, "utf8").replace(/^\uFEFF/, "");
 const mtime = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } };
-const norm = (p) => { const r = path.resolve(p).replace(/\\/g, "/").replace(/\/+$/, ""); return IS_WIN ? r.toLowerCase() : r; };
-const tilde = (p) => (norm(p).startsWith(norm(HOME)) ? "~" + path.resolve(p).slice(path.resolve(HOME).length).replace(/\\/g, "/") : p);
+// Symlinks are resolved (macOS /var → /private/var, a linked home): process.cwd() is always the real path, HOME may not be.
+const real = (p) => { const a = path.resolve(p); try { return fs.realpathSync(a); } catch { const d = path.dirname(a); return d === a ? a : path.join(real(d), path.basename(a)); } };
+const norm = (p) => { const r = real(p).replace(/\\/g, "/").replace(/\/+$/, ""); return IS_WIN ? r.toLowerCase() : r; };
+const tilde = (p) => (norm(p).startsWith(norm(HOME)) ? "~" + real(p).slice(real(HOME).length).replace(/\\/g, "/") : p);
 const cut = (s, n) => (s.length > n ? s.slice(0, Math.max(0, n - 1)).trimEnd() + "…" : s);
 const pad2 = (n) => String(n).padStart(2, "0");
 function stamp(d = new Date()) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }

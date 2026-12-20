@@ -7,8 +7,8 @@ const { spawnSync } = require("child_process");
 const SCRIPT = path.join(__dirname, "..", "bin", "samebrain.js");
 
 /** A throw-away home folder with optional tool folders, and a runner bound to it. */
-function sandbox({ tools = ["cursor", "claude", "codex"] } = {}) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "samebrain-test-"));
+function sandbox({ tools = ["cursor", "claude", "codex"], linkedHome = false } = {}) {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "samebrain-test-")));
   if (tools.includes("cursor")) fs.mkdirSync(path.join(home, ".cursor"), { recursive: true });
   if (tools.includes("claude")) { fs.mkdirSync(path.join(home, ".claude"), { recursive: true }); write(home, ".claude.json", "{}"); }
   if (tools.includes("codex")) fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
@@ -19,7 +19,10 @@ function sandbox({ tools = ["cursor", "claude", "codex"] } = {}) {
 if(a[0]==="mcp"&&a[1]==="list"){console.log("Checking MCP server health…\\n");process.stdout.write(fs.readFileSync(L,"utf8"));console.log("local: npx x - ✓ Connected");process.exit(0);}
 if(a[0]==="mcp"&&a[1]==="add"&&a[2]==="--web"){fs.appendFileSync(L,"claude.ai "+a[3]+": "+a[4]+" (HTTP) - ✓ Connected\\n");process.exit(0);}
 process.exit(1);`);
-  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_BIN: fake };
+  // linkedHome: HOME is a symlink to the real folder, as on machines whose home folder is linked.
+  const homeVar = linkedHome ? path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "samebrain-link-"))), "home") : home;
+  if (linkedHome) fs.symlinkSync(home, homeVar, "dir");
+  const env = { ...process.env, HOME: homeVar, USERPROFILE: homeVar, CLAUDE_BIN: fake };
   for (const k of ["SAMEBRAIN_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "AI_HUB_HOME"]) delete env[k];
   const run = (args, opt = {}) => {
     const r = spawnSync(process.execPath, [SCRIPT, ...args], { env, cwd: opt.cwd || home, input: opt.input, encoding: "utf8" });

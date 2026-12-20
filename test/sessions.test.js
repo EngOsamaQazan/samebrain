@@ -20,6 +20,14 @@ test("any project gets a global store on its first session, with no init", () =>
   assert.match(s.run(["context"], { cwd: s.home }).out, /no project here/, "home is not a project");
 });
 
+test("a symlinked home is still the home, and its projects are found", { skip: process.platform === "win32" && "symlinks need admin rights on Windows" }, () => {
+  const s = sandbox({ linkedHome: true }); s.run(["install"]);
+  assert.match(s.run(["context"], { cwd: s.home }).out, /no project here/, "the real home folder is not a project");
+  const proj = project(s.home, "shop");
+  const ctx = ctxOf(s.hook("session-start", "claude", { session_id: "a", cwd: proj, source: "startup" }));
+  assert.match(ctx, /# samebrain \| shop/);
+});
+
 test("a session logged in one tool is seen by the next tool", () => {
   const s = sandbox(); s.run(["install"]);
   const proj = project(s.home);
