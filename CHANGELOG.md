@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2.1
+
+- Backups stay safe when the computer's local time goes back (another time zone, the end of daylight saving, a corrected clock). Before, with more than 20 backups of a file, cleanup could then delete the original, or the backup it had just made.
+- A tool you turn off with `--tools` is now cleaned up: samebrain's hooks, write access and protocol text leave it, and your own settings stay. Before, they stayed in place.
+- A missing or turned-off tool is no longer shown as a warning in `doctor`.
+- macOS: a project opened with different capitals or accents in its path is the same project; `claude` and `codex` installed with Homebrew are found from apps started in the Dock; the Codex window gets your `PATH` and `CODEX_HOME`.
+- README: corrected what it says about write access, backups, and settings files with comments.
+
 ## 3.2.0
 
 - Approving the hooks in Codex no longer means searching for a setting: `install` opens a Codex window once, where Codex asks "Hooks need review" and the user chooses "Trust all and continue". It works with the Codex CLI, the desktop app and the editor extensions. The answer itself stays with the user. `--no-open` turns this off.

@@ -6,7 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const { sandbox, write, json, read, project, changes } = require("./helpers");
-const { parseToml } = require("../bin/samebrain.js");
+const { parseToml, backup } = require("../bin/samebrain.js");
 
 const git = (cwd, ...a) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd, encoding: "utf8" }); assert.strictEqual(r.status, 0, r.stderr); return r.stdout; };
 function repo(s, name) { const d = project(s.home, name, false); git(d, "init", "-q"); git(d, "commit", "-q", "--allow-empty", "-m", "init"); return d; }
@@ -70,6 +70,23 @@ test("common key shapes are masked before a reply is stored", () => {
 });
 
 // ── backups and hooks
+test("cleanup keeps the original and the newest backups, also when the clock goes back", () => {
+  const s = sandbox(), file = s.p("settings.json"), RealDate = Date, start = RealDate.UTC(2026, 9, 25, 12), minute = 60000; let now;
+  const kept = (d) => fs.readdirSync(d).sort().map((f) => fs.readFileSync(path.join(d, f), "utf8"));
+  const run = (name, times) => times.forEach((t, i) => {
+    now = t; fs.writeFileSync(file, "v" + i); backup(file, s.p(name));
+    assert.ok(kept(s.p(name)).includes("v" + i), `${name}: backup ${i} was deleted as soon as it was made`);
+  });
+  const every = (from, n) => Array.from({ length: n }, (_, i) => from + i * minute), newest = (n) => ["v0", ...Array.from({ length: 20 }, (_, i) => "v" + (n - 20 + i))];
+  global.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [now])); } };
+  try {
+    run("forward", every(start, 30));
+    run("back-late", [...every(start, 25), ...every(start - 120 * minute, 30)]);
+    run("back-early", [start, ...every(start - 120 * minute, 150)]);
+    run("same-moment", Array(30).fill(start));
+  } finally { global.Date = RealDate; }
+  for (const [name, n] of [["forward", 30], ["back-late", 55], ["back-early", 151], ["same-moment", 30]]) assert.deepStrictEqual(kept(s.p(name)), newest(n), name);
+});
 test("the original of every file is kept, and two tools' files never share a backup", () => {
   const s = sandbox();
   const orig = { ".claude/settings.json": '{"model":"ORIG-CLAUDE"}', ".codex/hooks.json": '{"note":"ORIG-CODEX"}', ".cursor/hooks.json": '{"version":1,"note":"ORIG-CURSOR"}' };
@@ -291,6 +308,24 @@ test("install lets Codex ask the user about the hooks once, and never answers fo
   assert.doesNotMatch(s.run(["install"], { env }).out, /Trust all/);
   assert.match(s.run(["doctor"], { env }).out, /Codex hooks are trusted/);
   assert.doesNotMatch(read(s.home, ".codex/config.toml") + read(s.home, ".codex/hooks.json"), /trust/i);
+});
+
+// Opens a real window, so only on CI machines: macOS (Terminal) and Windows (console).
+test("the Codex window really opens, with the user's settings", { skip: !(process.env.CI && ["darwin", "win32"].includes(process.platform)) && "CI on macOS and Windows only" }, async () => {
+  const s = sandbox(), seen = s.p("window.json"), win = process.platform === "win32", home2 = s.p(".codex");
+  const js = `#!/usr/bin/env node
+    const fs = require("fs");
+    if (process.argv[2] !== "app-server") { fs.writeFileSync(${JSON.stringify(seen + ".tmp")}, JSON.stringify({ tty: !!process.stdout.isTTY, cwd: process.cwd(), codexHome: process.env.CODEX_HOME, thread: process.env.CODEX_THREAD_ID })); fs.renameSync(${JSON.stringify(seen + ".tmp")}, ${JSON.stringify(seen)}); process.exit(0); }
+    require("readline").createInterface({ input: process.stdin }).on("line", (l) => { const m = JSON.parse(l); if (!m.id) return;
+      console.log(JSON.stringify({ id: m.id, result: m.method === "hooks/list" ? { data: [{ hooks: [{ command: "node samebrain.js", trustStatus: "untrusted" }] }] } : {} })); });`;
+  const bin = path.join(s.home, "it's bin"); // a quote and a space in the path
+  const prog = write(bin, win ? "node_modules/@openai/codex/bin/codex.js" : "codex", js); fs.chmodSync(prog, 0o755);
+  const env = { SAMEBRAIN_OPEN: "", CI: "", CODEX_HOME: home2, CODEX_THREAD_ID: "inside", PATH: bin + path.delimiter + process.env.PATH };
+  assert.match(s.run(["install"], { env }).out, /I opened a Codex window/);
+  for (let i = 0; i < 120 && !fs.existsSync(seen); i++) await new Promise((r) => setTimeout(r, 250));
+  const got = json(s.home, "window.json");
+  assert.strictEqual(got.tty, true); assert.strictEqual(got.codexHome, home2); assert.strictEqual(got.thread, undefined);
+  assert.strictEqual(fs.realpathSync(got.cwd), fs.realpathSync(s.p(".samebrain")));
 });
 
 test("the version in the install instructions is the version of the script", () => {

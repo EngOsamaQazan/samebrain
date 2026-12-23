@@ -76,3 +76,35 @@ test("an ai-hub 2.x installation is migrated", () => {
   const md = read(s.home, ".claude/CLAUDE.md");
   assert.ok(!md.includes("ai-hub:begin") && md.includes("samebrain:begin") && md.includes("ذاكرة مشتركة"));
 });
+
+test("any one or two of the three tools are enough", () => {
+  const dir = { cursor: ".cursor", claude: ".claude", codex: ".codex" }, label = { cursor: "Cursor", claude: "Claude Code", codex: "Codex" };
+  for (const tools of [["cursor", "claude"], ["cursor", "codex"], ["claude", "codex"], ["cursor"], ["claude"], ["codex"]]) {
+    const s = sandbox({ tools }), p = project(s.home), name = tools.join("+"), missing = Object.keys(dir).filter((t) => !tools.includes(t));
+    const r = s.run(["install"]); assert.strictEqual(r.code, 0, name + r.out);
+    const closing = r.out.slice(r.out.indexOf("samebrain is ready"));
+    for (const t of tools) assert.ok(closing.includes(label[t]), name);
+    for (const t of missing) assert.ok(!closing.includes(label[t]), `${name}: the closing message is about ${t}`);
+    s.run(["log", "--tool", tools[0], "--title", "work from " + tools[0]], { cwd: p });
+    for (const t of tools) assert.match(s.hook("session-start", t, { session_id: t, cwd: p, workspace_roots: [p] }, p).out, new RegExp("work from " + tools[0]), name);
+    assert.strictEqual(s.run(["mcp", "sync"], { cwd: p }).code, 0, name);
+    const d = s.run(["doctor"], { cwd: p }); assert.strictEqual(d.code, 0, name); assert.match(d.out, /all good/);
+    for (const t of missing) { assert.ok(!fs.existsSync(s.p(dir[t])), `${name}: created ${dir[t]}`); assert.match(d.out, new RegExp(`^- ${label[t]}: not on this machine`, "m")); }
+  }
+});
+
+test("turning a tool off takes samebrain out of it, and only samebrain", () => {
+  const s = sandbox();
+  write(s.home, ".codex/hooks.json", '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}'); write(s.home, ".codex/AGENTS.md", "my rules\n"); write(s.home, ".codex/config.toml", 'model = "x"\n');
+  s.run(["install"]);
+  for (const f of ["hooks.json", "AGENTS.md", "config.toml"]) assert.match(read(s.home, ".codex/" + f), /samebrain/);
+  const r = s.run(["install", "--tools", "cursor,claude"]); assert.strictEqual(r.code, 0); assert.match(r.out, /− Codex hooks removed/);
+  assert.doesNotMatch(r.out.slice(r.out.indexOf("samebrain is ready")), /Codex/);
+  for (const f of ["hooks.json", "AGENTS.md", "config.toml"]) assert.doesNotMatch(read(s.home, ".codex/" + f), /samebrain/);
+  assert.match(read(s.home, ".codex/hooks.json"), /mine/); assert.match(read(s.home, ".codex/AGENTS.md"), /my rules/); assert.match(read(s.home, ".codex/config.toml"), /model = "x"/);
+  assert.doesNotMatch(s.run(["install"]).out, /removed/); // an update keeps the choice
+  assert.match(s.run(["doctor"]).out, /^- Codex: turned off/m);
+  s.run(["install", "--tools", "cursor,claude,codex"]); assert.match(read(s.home, ".codex/hooks.json"), /samebrain/);
+  const c = sandbox(); write(c.home, ".claude/settings.json", '{\n  // mine\n  "model": "x"\n}');
+  assert.strictEqual(c.run(["install", "--tools", "cursor,codex"]).code, 0, "a file of a tool that is off is no reason to fail");
+});

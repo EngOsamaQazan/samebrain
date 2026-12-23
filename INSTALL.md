@@ -11,26 +11,28 @@
 
 The command downloads one file from GitHub and writes to the user's home folder. If your tool runs commands in a sandbox, request approval for it once. If the user writes to you in Arabic and `~/.samebrain` does not exist yet, add ` --lang ar` at the end. Updates keep the language.
 
+Tools that are not on the machine are skipped by themselves. Only if the user says they do not use one of the three, add ` --tools ` with the ones they do use, such as ` --tools cursor,claude`. That also removes samebrain from the other one, and updates keep the choice.
+
 macOS, Linux, or Git Bash:
 
 ```bash
-npx -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v3.2.0 install
+npx -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v3.2.1 install
 ```
 
 Windows PowerShell or cmd:
 
 ```powershell
-npx.cmd -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v3.2.0 install
+npx.cmd -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v3.2.1 install
 ```
 
 Only if `npx` is missing or fails to download:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v3.2.0/bin/samebrain.js -o /tmp/samebrain.js && node /tmp/samebrain.js install
+curl -fsSL https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v3.2.1/bin/samebrain.js -o /tmp/samebrain.js && node /tmp/samebrain.js install
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v3.2.0/bin/samebrain.js -OutFile "$env:TEMP\samebrain.js"; node "$env:TEMP\samebrain.js" install
+irm https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v3.2.1/bin/samebrain.js -OutFile "$env:TEMP\samebrain.js"; node "$env:TEMP\samebrain.js" install
 ```
 
 ## 3. Report

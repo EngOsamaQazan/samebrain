@@ -51,6 +51,13 @@ test("a git worktree shares its main checkout's memory; an old store of its own 
   assert.match(s.run(["context"], { cwd: old }).out, /OLDWT/);
 });
 
+test("on macOS, a project is the same however its path is spelled", { skip: process.platform !== "darwin" && "macOS only" }, () => {
+  const s = sandbox(), stored = project(s.home, "Caf\u00e9 App"), log = (cwd, title) => s.run(["log", "--tool", "claude", "--title", title, "--cwd", cwd]);
+  assert.strictEqual(log(stored, "one").code, 0); // the name as it was created
+  for (const other of [stored.toLowerCase(), stored.normalize("NFD")]) if (fs.existsSync(other)) assert.strictEqual(log(other, "again").code, 0);
+  assert.strictEqual(fs.readdirSync(s.p(".samebrain/projects")).length, 1);
+});
+
 test("a project opened by its Windows short name is the same project", { skip: process.platform !== "win32" }, (t) => {
   const s = sandbox(); s.run(["install"]); const p = project(s.home, "a long project name");
   const short = spawnSync("cmd.exe", ["/d", "/c", "for %I in (.) do @echo %~sI"], { cwd: p, encoding: "utf8" }).stdout.trim();

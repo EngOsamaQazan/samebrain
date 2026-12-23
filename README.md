@@ -2,7 +2,7 @@
 
 **One memory for Cursor, Claude Code and Codex.**
 
-Start a task in Cursor, continue it in Claude Code, finish it in Codex. Each tool knows what the others did, in every project on your machine.
+Start a task in Cursor, continue it in Claude Code, finish it in Codex. Each tool knows what the others did, in every project on your machine. Any two of them are enough, on Windows, macOS or Linux.
 
 ## Install
 
@@ -20,9 +20,11 @@ Install samebrain for me by following https://raw.githubusercontent.com/EngOsama
 
 That is the whole setup: one command, no questions, nothing to configure per project. It needs Node.js 18 or newer. If you use Codex, the installer opens a Codex window that asks about the new hooks: choose **Trust all and continue**, then close it. If no window appears, use Settings → Hooks → User config → **Trust all** in the Codex app. Only you can give that approval; that is Codex's own safety rule. samebrain works in Codex without it, but does not load the memory and save replies by itself. Paste the same sentence again to update.
 
+Tools you do not have are skipped. If you have one but do not use it, say so when you install (*"I don't use Codex"*). If you add a tool later, paste the sentence again.
+
 ## Use
 
-Just talk to your agent. These work in all three tools:
+Just talk to your agent. These work in every tool you connected:
 
 | Say | What happens |
 |---|---|
@@ -91,14 +93,14 @@ Say *"sync my MCP servers"*. Your agent shows a plan, and nothing is copied unti
 - **Cursor's Agents Window** does not pass session-start context to the agent yet (a known Cursor issue; according to Cursor's forum, the editor panel and the CLI do). `install` prints one line to add under User Rules if you use it.
 - **Cloud agents** (Codex cloud, Cursor background agents, Claude Code on the web) cannot see `~/.samebrain`. Use `samebrain init` for projects you run there.
 - **Each machine has its own memory.** To share the cross-project part, make `~/.samebrain/memory` a private git repository.
-- **Settings files with comments** are never rewritten. `install` tells you which one, and stops.
+- **JSON settings files with comments** are left unchanged. `install` names the affected file, continues with other steps, then exits with code 1.
 - **Codex permission profiles** (`default_permissions`) are not edited; add `~/.samebrain/projects` and `~/.samebrain/memory` to your profile yourself.
 
 ## Safety and privacy
 
 - samebrain runs on your machine and sends nothing anywhere. Once MCP sync is on, it asks your local `claude` CLI for your connectors.
-- Agents may write to the shared memory only, not to the script the hooks run, its settings or its backups.
-- Every configuration file is backed up before it is changed, and is left alone if the backup fails. The original is kept for good.
+- samebrain gives Claude Code and Codex write access to the shared memory only, not to the script the hooks run, its settings or its backups. An agent you run with full access can still write anywhere.
+- samebrain backs up each tool's settings file before changing it and leaves it alone if the backup fails. For each file it keeps the original and the 20 most recent backups.
 - Agents are told never to write secrets into memory. Common key formats are also masked in captured replies, but treat that as a safety net, not a guarantee.
 - Notes shown to an agent are labelled as information, not instructions, and memory that came with a cloned repository is never shown in your other projects.
 

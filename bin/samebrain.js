@@ -15,7 +15,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 
-const VERSION = "3.2.0";
+const VERSION = "3.2.1";
 const IS_WIN = process.platform === "win32";
 const HOME = os.homedir();
 const HUB = process.env.SAMEBRAIN_HOME || path.join(HOME, ".samebrain");
@@ -40,8 +40,13 @@ const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { retu
 const readText = (p) => fs.readFileSync(p, "utf8").replace(/^\uFEFF/, "");
 const mtime = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } };
 // Symlinks are resolved (macOS /var → /private/var, a linked home): process.cwd() is always the real path, HOME may not be.
-/** Windows short names (RUNNER~1) are expanded, since git reports the long one. Only those: the native call also rewrites subst and network drives. */
-const longName = (p) => { if (!IS_WIN || !/~\d/.test(p)) return p; try { return fs.realpathSync.native(p); } catch { return p; } };
+/**
+ * The one spelling of a path. macOS: the name as stored on disk, since ~/projects/app opens ~/Projects/App and accents have two encodings.
+ * Windows: short names (RUNNER~1) are expanded, since git reports the long one. Only those: there the native call also rewrites subst and network drives.
+ */
+const longName = (p) => { if (process.platform !== "darwin" && !(IS_WIN && /~\d/.test(p))) return p; try { return fs.realpathSync.native(p); } catch { return p; } };
+/** Where macOS and Linux keep programs. Apps started from the Dock do not have all of these on PATH. */
+const BIN_DIRS = IS_WIN ? [] : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
 const real = (p) => { const a = path.resolve(p); try { return longName(fs.realpathSync(a)); } catch { const d = path.dirname(a); return d === a ? a : path.join(real(d), path.basename(a)); } };
 const norm = (p) => { const r = real(p).replace(/\\/g, "/").replace(/\/+$/, ""); return IS_WIN ? r.toLowerCase() : r; };
 const tilde = (p) => (norm(p).startsWith(norm(HOME)) ? "~" + real(p).slice(real(HOME).length).replace(/\\/g, "/") : p);
@@ -65,19 +70,26 @@ function backupLabel(file) {
   const label = norm(f).startsWith(norm(h) + "/") ? f.slice(h.length + 1).replace(/[\\/]+/g, "__").replace(/^\./, "") : "";
   return label && label.length <= 120 ? label : `${crypto.createHash("sha256").update(norm(f)).digest("hex").slice(0, 8)}__${path.basename(f)}`;
 }
-/** Throws when the copy fails: the caller must not write a file it could not back up. */
+/**
+ * Throws when the copy fails: the caller must not write a file it could not back up.
+ * Names sort in the order the backups were made, even after the local time went back (time zone, daylight saving, clock change): a new one is
+ * always named later than the last one. So the first name is the original, and pruning can never take it or the backup just made.
+ */
 function backup(file, dir = path.join(HUB, "backups")) {
   if (!exists(file)) return;
   const label = backupLabel(file), d = new Date();
-  const time = `${stamp(d).replace(/[: ]/g, "-")}-${pad2(d.getSeconds())}-${String(d.getMilliseconds()).padStart(3, "0")}`;
+  const list = () => fs.readdirSync(dir).filter((f) => { const m = /^\d{4}(?:-\d{2}){5}-\d{3}(?:_\d+)?-(.*)$/.exec(f); return m && m[1] === label; }).sort();
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const last = (list().pop() || "").split("-").map((x) => parseInt(x, 10)); // local time as if it were UTC, so adding 1 ms always sorts later
+    const at = Math.max(d.getTime() - d.getTimezoneOffset() * 60000, Date.UTC(last[0], last[1] - 1, ...last.slice(2, 7)) + 1 || 0);
+    const time = new Date(at).toISOString().slice(0, 23).replace(/[T:.]/g, "-");
     for (let i = 1; ; i++) {
       try { fs.copyFileSync(file, path.join(dir, `${time}${i > 1 ? `_${i}` : ""}-${label}`), fs.constants.COPYFILE_EXCL); break; } catch (e) { if (e.code !== "EEXIST" || i > 99) throw e; }
     }
   } catch (e) { throw new Error(`${tilde(file)} was not changed: its backup failed (${e.message})`); }
   try { // keep the first backup ever made (the original) and the newest 20
-    const mine = fs.readdirSync(dir).filter((f) => { const m = /^\d{4}(?:-\d{2}){5}-\d{3}(?:_\d+)?-(.*)$/.exec(f); return m && m[1] === label; }).sort();
+    const mine = list();
     for (const f of mine.slice(1, Math.max(1, mine.length - 20))) fs.unlinkSync(path.join(dir, f));
   } catch { /* pruning is best effort */ }
 }
@@ -796,7 +808,7 @@ function findClaudeBin() {
     const pick = hits.find((x) => /\.exe$/i.test(x)) || hits.find((x) => /\.(cmd|bat)$/i.test(x)) || hits[0];
     if (pick) return pick;
   }
-  for (const p of [path.join(HOME, ".local", "bin", IS_WIN ? "claude.exe" : "claude"), path.join(CLAUDE_DIR, "local", IS_WIN ? "claude.exe" : "claude")]) if (exists(p)) return p;
+  for (const p of [path.join(HOME, ".local", "bin", IS_WIN ? "claude.exe" : "claude"), path.join(CLAUDE_DIR, "local", IS_WIN ? "claude.exe" : "claude"), ...BIN_DIRS.map((d) => path.join(d, "claude"))]) if (exists(p)) return p;
   for (const base of [".cursor", ".vscode", ".windsurf"]) {
     const dir = path.join(HOME, base, "extensions");
     if (!isDir(dir)) continue;
@@ -1029,8 +1041,9 @@ function linkSkills() {
   if (!cfg.skills.link) return made;
   const roots = [path.join(HOME, ".agents", "skills"), path.join(CLAUDE_DIR, "skills"), path.join(CURSOR_DIR, "skills"), path.join(CODEX_DIR, "skills"), path.join(HUB, "skill")];
   const targets = [];
-  if (detected.codex() || detected.cursor()) targets.push(roots[0]);
-  if (detected.claude()) targets.push(roots[1]);
+  const on = (t) => cfg.tools[t] !== false && detected[t]();
+  if (on("codex") || on("cursor")) targets.push(roots[0]);
+  if (on("claude")) targets.push(roots[1]);
   const real = new Map(), linksFile = path.join(HUB, "state", "links.json"), links = loadJson(linksFile).data || {}, had = stable(links);
   for (const root of roots) {
     if (!isDir(root)) continue;
@@ -1517,7 +1530,7 @@ const HOOKS = {
 function stableNode() {
   if (IS_WIN) return "node";
   const me = real(process.execPath);
-  for (const d of ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", ...(process.env.PATH || "").split(path.delimiter)]) {
+  for (const d of [...BIN_DIRS, ...(process.env.PATH || "").split(path.delimiter)]) {
     const p = d && path.isAbsolute(d) ? path.join(d, "node") : "";
     if (p && exists(p) && real(p) === me) return p;
   }
@@ -1666,7 +1679,7 @@ function* codexPrograms() {
   if (own === "0") return;
   if (own) return yield [process.execPath, own];
   const exe = IS_WIN ? "codex.exe" : "codex", files = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
-  for (const d of (process.env.PATH || "").split(path.delimiter).filter(path.isAbsolute)) {
+  for (const d of [...(process.env.PATH || "").split(path.delimiter).filter(path.isAbsolute), ...BIN_DIRS]) {
     const js = path.join(d, "node_modules", "@openai", "codex", "bin", "codex.js"); // npm on Windows: codex.cmd only wraps this
     if (exists(path.join(d, exe))) yield [path.join(d, exe)]; else if (IS_WIN && exists(js)) yield [process.execPath, js];
   }
@@ -1674,7 +1687,7 @@ function* codexPrograms() {
     const r = spawnSync("powershell.exe", ["-NoProfile", "-Command", "(Get-AppxPackage OpenAI.Codex).InstallLocation"], { encoding: "utf8", timeout: 15000, windowsHide: true });
     for (const d of (r.stdout || "").split(/\r?\n/).filter(Boolean)) yield [path.join(d.trim(), "app", "resources", exe)];
   }
-  if (process.platform === "darwin") for (const a of ["/Applications", path.join(HOME, "Applications")]) for (const n of ["Codex", "ChatGPT"]) yield [path.join(a, n + ".app", "Contents", "Resources", exe)];
+  if (process.platform === "darwin") for (const a of ["/Applications", path.join(HOME, "Applications")]) for (const n of ["ChatGPT", "Codex"]) yield [path.join(a, n + ".app", "Contents", "Resources", exe)];
   for (const e of [".vscode", ".cursor"]) {
     const root = path.join(HOME, e, "extensions");
     for (const x of files(root).filter((n) => n.startsWith("openai.chatgpt-")).sort().reverse()) for (const p of files(path.join(root, x, "bin"))) yield [path.join(root, x, "bin", p, exe)];
@@ -1703,7 +1716,8 @@ function openCodex(prog) {
   if (process.env.CI || process.env.SSH_CONNECTION) return false; // nobody would see the window
   if (IS_WIN) return done(spawnSync("cmd.exe", ["/d", "/s", "/c", `"start "Codex" /D "${dir}" ${prog.map((x) => `"${x}"`).join(" ")}"`], { ...opt, windowsVerbatimArguments: true }));
   const q = (x) => `'${x.replace(/'/g, "'\\''")}'`, file = path.join(HUB, "state", "codex-review.command");
-  writeFile(file, `#!/bin/sh\ncd ${q(dir)} && exec ${prog.map(q).join(" ")}\n`); fs.chmodSync(file, 0o755);
+  const keep = ["PATH", "CODEX_HOME"].filter((k) => env[k]).map((k) => `export ${k}=${q(env[k])}\n`).join(""); // a new Terminal window starts from its own environment
+  writeFile(file, `#!/bin/sh\n${keep}cd ${q(dir)} && exec ${prog.map(q).join(" ")}\n`); fs.chmodSync(file, 0o755);
   if (process.platform === "darwin") return done(spawnSync("open", [file], opt));
   if (!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY) || !done(spawnSync("which", ["x-terminal-emulator"], opt))) return false;
   spawn("x-terminal-emulator", ["-e", file], { cwd: dir, env, stdio: "ignore", detached: true }).on("error", () => {}).unref();
@@ -1722,6 +1736,14 @@ function askCodexTrust(open) {
     return "opened";
   }
   return "";
+}
+/** Takes samebrain out of the tools' own files, step by step: do(label, action). */
+function detachTools(tools, step) {
+  for (const t of tools) step(`${TOOL_LABEL[t]} hooks removed`, () => setHooks(t, null, true));
+  if (tools.includes("claude")) step("Claude Code write access removed", () => claudeAccess(true));
+  if (tools.includes("codex")) step("Codex writable root removed", () => codexAccess(true));
+  if (tools.includes("claude")) step("~/.claude/CLAUDE.md section removed", () => removeBlock(path.join(CLAUDE_DIR, "CLAUDE.md")));
+  if (tools.includes("codex")) step("~/.codex/AGENTS.md section removed", () => removeBlock(path.join(CODEX_DIR, "AGENTS.md")));
 }
 function cmdInstall(flags) {
   const say = (m) => console.log(m);
@@ -1748,6 +1770,9 @@ function cmdInstall(flags) {
   for (const t of TOOLS) if (!on(t)) say(`- ${TOOL_LABEL[t]}: ${cfg.tools[t] === false ? "disabled" : "not found"}, skipped`);
   let bad = 0;
   const step = (label, fn) => { try { const r = fn(); say(r && r.skipped ? `! ${label}: ${r.skipped}` : `✓ ${label}`); } catch (e) { bad++; say(`✗ ${label}: ${e.message}`); } };
+  const usesUs = (t) => [HOOKS[t].file(), ...(t === "claude" ? ["settings.json", "CLAUDE.md"].map((f) => path.join(CLAUDE_DIR, f)) : t === "codex" ? ["config.toml", "AGENTS.md"].map((f) => path.join(CODEX_DIR, f)) : [])].some((f) => exists(f) && /samebrain/.test(readText(f)));
+  const off = TOOLS.filter((t) => cfg.tools[t] === false && detected[t]() && usesUs(t)); // set up earlier, turned off now
+  detachTools(off, (label, fn) => { try { const r = fn(); if (r === true || (r && r.changed)) say(`− ${label}`); } catch (e) { say(`! ${label.replace(/ removed$/, "")}: not removed: ${e.message}`); } });
   if (!flags["no-hooks"]) for (const t of TOOLS) if (on(t)) step(`${TOOL_LABEL[t]}: hooks`, () => setHooks(t, flags.node));
   if (on("codex")) {
     const ct = path.join(CODEX_DIR, "config.toml"); // [hooks.state] is where Codex keeps its own trust records
@@ -1779,11 +1804,7 @@ function cmdInstall(flags) {
 function cmdUninstall() {
   const out = [];
   const tryDo = (label, fn) => { try { const r = fn(); if (r && (r === true || r.changed)) out.push(`✓ ${label}`); } catch (e) { out.push(`! ${label}: ${e.message}`); } };
-  for (const t of ["claude", "codex", "cursor"]) tryDo(`${TOOL_LABEL[t]} hooks removed`, () => setHooks(t, null, true));
-  tryDo("Claude Code write access removed", () => claudeAccess(true));
-  tryDo("Codex writable root removed", () => codexAccess(true));
-  tryDo("~/.claude/CLAUDE.md section removed", () => removeBlock(path.join(CLAUDE_DIR, "CLAUDE.md")));
-  tryDo("~/.codex/AGENTS.md section removed", () => removeBlock(path.join(CODEX_DIR, "AGENTS.md")));
+  detachTools(["claude", "codex", "cursor"], tryDo);
   for (const g of [...unlinkSkills(), ...unlinkSkillsInto(HUB)]) out.push(`✓ unlinked ${g}`);
   out.push(`Data kept in ${tilde(HUB)} and in any repo you initialised. MCP servers already copied stay in each tool.`);
   console.log(out.join("\n"));
@@ -1925,13 +1946,13 @@ function cmdRecall(pos) {
 /** quiet: print only what is broken, and leave out the current folder (used at the end of install). Returns the number of problems. */
 function cmdDoctor(flags, quiet) {
   const cfg = loadConfig(); let bad = 0;
-  const ok = (m) => quiet || console.log(`✓ ${m}`), warn = (m) => quiet || console.log(`! ${m}`), fail = (m) => { bad++; console.log(`✗ ${m}`); };
+  const ok = (m) => quiet || console.log(`✓ ${m}`), warn = (m) => quiet || console.log(`! ${m}`), note = (m) => quiet || console.log(`- ${m}`), fail = (m) => { bad++; console.log(`✗ ${m}`); };
   (parseInt(process.versions.node, 10) >= 18 ? ok : fail)(`node ${process.version} (${process.execPath})`);
   (exists(HUB_JS) ? ok : fail)(`samebrain ${VERSION} at ${tilde(HUB_JS)}${exists(HUB_JS) ? "" : " missing — run: samebrain install"}`);
   if (!TOOLS.some((t) => cfg.tools[t] !== false && detected[t]())) fail("none of Cursor, Claude Code or Codex was found on this machine");
   for (const t of ["cursor", "claude", "codex"]) {
-    if (cfg.tools[t] === false) { warn(`${TOOL_LABEL[t]}: disabled in config`); continue; }
-    if (!detected[t]()) { warn(`${TOOL_LABEL[t]}: not found on this machine`); continue; }
+    if (cfg.tools[t] === false) { note(`${TOOL_LABEL[t]}: turned off, skipped`); continue; }
+    if (!detected[t]()) { note(`${TOOL_LABEL[t]}: not on this machine, skipped`); continue; }
     const j = loadJson(HOOKS[t].file());
     if (j.status === "error") { fail(`${tilde(HOOKS[t].file())}: ${j.error}`); continue; }
     const hooks = (j.data || {}).hooks || {};
@@ -2092,4 +2113,4 @@ function main() {
   }
 }
 if (require.main === module) main();
-module.exports = { parseToml, tomlEditServers, tTable, ADAPTERS, syncScope, hash, stable, parseSessions, parseQueue, parseClaudeList, projectRoot, storeFor, protocol, VERSION };
+module.exports = { parseToml, tomlEditServers, tTable, ADAPTERS, syncScope, hash, stable, parseSessions, parseQueue, parseClaudeList, projectRoot, storeFor, protocol, backup, VERSION };
