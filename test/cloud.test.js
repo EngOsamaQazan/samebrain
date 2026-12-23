@@ -22,9 +22,8 @@ test("parses claude mcp list, including connectors that only work inside claude.
 test("connectors reach Cursor and Codex but are never written into Claude Code", () => {
   const s = sandbox(); fs.writeFileSync(s.listFile, LIST);
   write(s.home, ".cursor/mcp.json", '{"mcpServers":{"own":{"command":"x"}}}');
-  s.run(["mcp", "sync"]);
   s.run(["mcp", "exclude", "graphify"]);
-  const out = s.run(["cloud", "refresh"]).out;
+  const out = s.run(["mcp", "sync"]).out;
   assert.match(out, /\+ canva → cursor, codex \(from claude\.ai\)/);
   const cur = json(s.home, ".cursor/mcp.json").mcpServers;
   assert.ok(cur.canva && cur["booking-com"]);

@@ -1,5 +1,38 @@
 # Changelog
 
+## 3.1.0
+
+Installing is now one pasted sentence: one command, no questions, no git needed. This release also fixes what an adversarial review of 3.0.0 found. Update by pasting the install sentence again; data, settings and existing hooks are kept.
+
+**Security and data safety**
+- Claude Code's private (local-scope) MCP servers were copied into project files such as `.mcp.json`, credentials included. They no longer leave Claude Code. `doctor` lists copies 3.0.0 already made.
+- Agents could write to all of `~/.samebrain`, including the script every tool's hooks run. They may now write to `projects/` and `memory/` only.
+- Backups taken in the same second overwrote each other, so an original could be lost. Each file now has its own backups, the original is kept, and nothing is written when a backup fails.
+- A user hook such as `github.js hook …` could be mistaken for samebrain's and removed.
+- An emptied config file, or `mcp remove` with a mistyped name, could delete servers from every tool.
+- `--help`, `--dry-run` and mistyped options ran the command anyway. Unknown options are now errors that change nothing.
+- Text from a cloned repository's store no longer appears in other projects, and injected notes are labelled as information. Common key formats are masked in captured replies.
+
+**MCP sync is off until you approve a plan**
+- Only `mcp sync` can start it. Project files join per project with `mcp sync --project`. Projects 3.0.0 already synced keep syncing.
+- First-sync conflicts copy nothing until you choose with `--prefer <tool>`.
+- `cwd`, `envFile` and `${VAR:-default}` are reported where a tool cannot express them, instead of being dropped.
+
+**Memory**
+- One session's handoff note no longer hides another session's unlogged work, and logged sessions are no longer listed as unlogged.
+- Git worktrees share their main checkout's memory. Without git, commands run in a subfolder use the project that was opened.
+- `recall` matches words in any order, skips samebrain's own templates, shows the newest first and still finds renamed projects.
+- A long task keeps its next step, and anything left out of the injected context is named.
+- `samebrain context` includes the protocol, so Cursor's fallback rule works.
+
+**Install and doctor**
+- `install` prints progress, verifies itself and exits with an error when anything failed or no tool was found.
+- `doctor` shows when Codex's hooks last ran.
+- Existing hooks stay byte-identical on update, so Codex does not ask for trust again. On Homebrew, hooks use the unversioned Node path.
+- Uninstall also removes the skill links samebrain made and restores `CLAUDE.md` exactly.
+
+**Changed for existing users:** a project whose store is in its repository is listed under "Other projects" only after `samebrain init` was run in it once on this machine.
+
 ## 3.0.0
 
 First public release as **samebrain** (previously an internal tool called ai-hub).

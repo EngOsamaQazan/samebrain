@@ -15,7 +15,7 @@ function sandbox({ tools = ["cursor", "claude", "codex"], linkedHome = false } =
   const listFile = path.join(home, "fake-claude-list.txt");
   fs.writeFileSync(listFile, "");
   const fake = path.join(home, "fake-claude.js");
-  fs.writeFileSync(fake, `const fs=require("fs");const a=process.argv.slice(2);const L=${JSON.stringify(listFile)};
+  fs.writeFileSync(fake, `const fs=require("fs");const a=process.argv.slice(2);const L=${JSON.stringify(listFile)};fs.appendFileSync(${JSON.stringify(path.join(home, "claude-calls.txt"))},a.join(" ")+"\\n");
 if(a[0]==="mcp"&&a[1]==="list"){console.log("Checking MCP server health…\\n");process.stdout.write(fs.readFileSync(L,"utf8"));console.log("local: npx x - ✓ Connected");process.exit(0);}
 if(a[0]==="mcp"&&a[1]==="add"&&a[2]==="--web"){fs.appendFileSync(L,"claude.ai "+a[3]+": "+a[4]+" (HTTP) - ✓ Connected\\n");process.exit(0);}
 process.exit(1);`);
@@ -23,13 +23,14 @@ process.exit(1);`);
   const homeVar = linkedHome ? path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "samebrain-link-"))), "home") : home;
   if (linkedHome) fs.symlinkSync(home, homeVar, "dir");
   const env = { ...process.env, HOME: homeVar, USERPROFILE: homeVar, CLAUDE_BIN: fake };
-  for (const k of ["SAMEBRAIN_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "AI_HUB_HOME"]) delete env[k];
+  fs.writeFileSync(path.join(home, "claude-calls.txt"), "");
+  for (const k of ["SAMEBRAIN_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "AI_HUB_HOME", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]) delete env[k];
   const run = (args, opt = {}) => {
-    const r = spawnSync(process.execPath, [SCRIPT, ...args], { env, cwd: opt.cwd || home, input: opt.input, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [SCRIPT, ...args], { env: { ...env, ...opt.env }, cwd: opt.cwd || home, input: opt.input, encoding: "utf8" });
     return { code: r.status, out: r.stdout || "", err: r.stderr || "" };
   };
   const hook = (event, tool, payload, cwd) => run(["hook", event, "--tool", tool], { input: JSON.stringify(payload), cwd });
-  return { home, run, hook, listFile, p: (...x) => path.join(home, ...x) };
+  return { home, env, run, hook, listFile, p: (...x) => path.join(home, ...x) };
 }
 function write(home, rel, text) { const f = path.join(home, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; }
 function json(home, rel) { return JSON.parse(fs.readFileSync(path.join(home, rel), "utf8")); }

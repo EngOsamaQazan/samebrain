@@ -87,7 +87,7 @@ test("the same server under another name is not duplicated", () => {
 test("project scope keeps Cursor's ${workspaceFolder} and resolves it for the others", () => {
   const s = sandbox(); const proj = project(s.home);
   write(proj, ".cursor/mcp.json", JSON.stringify({ mcpServers: { db: { command: "node", args: ["${workspaceFolder}/db.js"] } } }));
-  s.run(["mcp", "sync"], { cwd: proj });
+  s.run(["mcp", "sync", "--project"], { cwd: proj });
   const fwd = (x) => x.replace(/\\/g, "/");
   assert.strictEqual(fwd(JSON.parse(fs.readFileSync(path.join(proj, ".mcp.json"), "utf8")).mcpServers.db.args[0]), fwd(path.join(proj, "db.js")));
   assert.strictEqual(JSON.parse(fs.readFileSync(path.join(proj, ".cursor/mcp.json"), "utf8")).mcpServers.db.args[0], "${workspaceFolder}/db.js");

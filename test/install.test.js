@@ -21,7 +21,8 @@ test("install wires all three tools and keeps what was there", () => {
   assert.ok(ss.includes("echo keep") && !ss.some((c) => c.includes("cursor-bridge")));
   assert.ok(ss.some((c) => /samebrain\.js" hook session-start --tool claude$/.test(c)));
   assert.ok(cs.hooks.Stop.flatMap((g) => g.hooks).some((h) => /hook capture --tool claude$/.test(h.command)));
-  assert.ok(cs.permissions.additionalDirectories.some((d) => d.endsWith(".samebrain")));
+  const granted = (l) => l.map((d) => d.replace(/\\/g, "/").split("/.samebrain/")[1]);
+  assert.deepStrictEqual(granted(cs.permissions.additionalDirectories), ["projects", "memory"], "never the folder that holds the hook script");
   const cur = json(s.home, ".cursor/hooks.json");
   assert.strictEqual(cur.hooks.postToolUse[0].command, "./mine.ps1");
   assert.ok(cur.hooks.sessionStart && cur.hooks.afterAgentResponse);
@@ -30,7 +31,7 @@ test("install wires all three tools and keeps what was there", () => {
   assert.ok(cx.hooks.Stop);
   const t = parseToml(read(s.home, ".codex/config.toml")).data;
   assert.strictEqual(t.sandbox_workspace_write.network_access, true);
-  assert.ok(t.sandbox_workspace_write.writable_roots[0].endsWith(".samebrain"));
+  assert.deepStrictEqual(granted(t.sandbox_workspace_write.writable_roots), ["projects", "memory"]);
   assert.match(read(s.home, ".claude/CLAUDE.md"), /^# Mine[\s\S]*samebrain:begin/);
   assert.match(read(s.home, ".codex/AGENTS.md"), /samebrain:begin/);
   assert.ok(fs.existsSync(s.p(".samebrain/bin/samebrain.js")));

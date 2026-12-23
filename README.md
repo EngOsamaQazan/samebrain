@@ -2,31 +2,37 @@
 
 **One memory for Cursor, Claude Code and Codex.**
 
-Start a task in Cursor, continue it in Claude Code, finish it in Codex — each tool knows what the others did. samebrain gives the three agents a shared task queue, session log and memory for every project on your machine, captures each agent's last reply so nothing is lost when a session ends without a handoff, and keeps your MCP servers in sync between the tools.
-
-- **Zero setup per project.** Open any folder in any of the three tools and its memory exists.
-- **One file, no dependencies.** A single Node.js script (Node 18+), on Windows, macOS and Linux.
-- **Never destructive.** Every config change is backed up, MCP changes are shown before the first sync, and `uninstall` removes everything samebrain added.
+Start a task in Cursor, continue it in Claude Code, finish it in Codex. Each tool knows what the others did, in every project on your machine.
 
 ## Install
 
 Paste this into Cursor, Claude Code or Codex:
 
 ```text
-Install samebrain from https://github.com/EngOsamaQazan/samebrain — follow INSTALL.md.
+Install samebrain for me by following https://raw.githubusercontent.com/EngOsamaQazan/samebrain/main/INSTALL.md
 ```
 
-The agent checks your machine, asks two or three questions, installs, shows you the MCP plan before applying it, and tests the result. See [INSTALL.md](INSTALL.md) for exactly what it does.
+بالعربية:
 
-Or do it yourself:
-
-```bash
-npx -y github:EngOsamaQazan/samebrain install
-node "$HOME/.samebrain/bin/samebrain.js" mcp sync --dry-run   # review
-node "$HOME/.samebrain/bin/samebrain.js" mcp sync             # apply
+```text
+ثبّت لي samebrain باتباع التعليمات في https://raw.githubusercontent.com/EngOsamaQazan/samebrain/main/INSTALL.md
 ```
 
-Then: run `/hooks` once in Codex to trust the hooks, and restart Cursor.
+That is the whole setup: one command, no questions, nothing to configure per project. It needs Node.js 18 or newer. If you use Codex, it will ask you once to trust the new hooks (`/hooks`); that is Codex's own safety rule. Paste the same sentence again to update.
+
+## Use
+
+Just talk to your agent. These work in all three tools:
+
+| Say | What happens |
+|---|---|
+| *"What's pending?"* | the active task, then paused ones, then ideas you noted |
+| *"Log task: add invoice export"* | a new task, shared by all tools |
+| *"Pause"* · *"Resume T-003"* | stop here, continue in any tool |
+| *"What did we do about the login bug?"* | searches notes, sessions and past replies in every project |
+| *"Sync my MCP servers"* | shows what could be shared between your tools, and copies it only after you say yes |
+
+If you close a session without saying anything, its last reply is still there for the next one.
 
 ## How it works
 
@@ -34,79 +40,67 @@ Then: run `/hooks` once in Codex to trust the hooks, and restart Cursor.
                  ┌────────────── ~/.samebrain ──────────────┐
  Cursor ───┐     │ projects/<project>/ops/WORK_QUEUE.md      │
            │     │                   /ops/SESSION_LOG.md     │
- Claude ───┼──►  │                   /memory/{decisions,…}   │  ◄── injected at session start
+ Claude ───┼──►  │                   /memory/{decisions,…}   │  ◄── shown at session start
  Code      │     │ memory/  (cross-project)                  │
-           │     │ live/    (last reply of every session)    │  ◄── captured at end of each turn
+           │     │ live/    (last reply of every session)    │  ◄── captured at the end of each turn
  Codex ────┘     └───────────────────────────────────────────┘
 ```
 
-| Piece | How each tool gets it |
-|---|---|
-| **Protocol** (where to read and write, when to log) | `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` (a managed section), and injected at session start for Cursor |
-| **Session start context**: active task, recent sessions from all tools, unlogged sessions, memory index, other projects | `SessionStart` hook (Claude Code, Codex), `sessionStart` hook (Cursor) |
-| **Automatic capture** of the agent's last reply | `Stop` hook (Claude Code, Codex), `afterAgentResponse` hook (Cursor) |
-| **MCP servers** | synced between `~/.cursor/mcp.json`, `~/.claude.json` and `~/.codex/config.toml`, and per project between `.cursor/mcp.json`, `.mcp.json` and `.codex/config.toml` |
-| **claude.ai connectors** | Claude Code has them natively; samebrain copies them into Cursor and Codex |
-| **Skills** | your skill folders are linked so each tool sees the others' skills |
-| **Cursor rules** | `.cursor/rules/*.mdc` are indexed for Claude Code and Codex at session start |
-
-A **project** is the nearest git root above the folder you open (or the folder itself when there is no repository). Its store lives in `~/.samebrain/projects/<name>-<hash>/`. Your home folder is never treated as a project.
-
-### Share a project's memory through git (optional)
-
-```bash
-samebrain init [project-path] [--git track|ignore|exclude]
-```
-
-Moves that project's store into the repository (`docs/ops`, `docs/ai-memory`), adds a managed section to `AGENTS.md` and makes `CLAUDE.md` import it. Teammates, other machines and cloud agents then see the same memory. Anything already logged moves with it.
+- **One file, no dependencies.** A single Node.js script on Windows, macOS and Linux. Everything it stores is plain Markdown and JSON you can read and edit.
+- **At session start** a hook gives the agent the active task, recent sessions from all tools, sessions that ended without a note, and an index of the project's memory.
+- **At the end of each turn** a hook keeps the agent's last reply.
+- **A short protocol** tells the agents when to write a note, a decision or a mistake. It lives in a marked section of `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`; Cursor receives it at session start.
+- **Skills** you installed in one tool are linked so the others see them.
+- **A project** is the nearest git repository above the folder you open, or the folder itself when there is none. Git worktrees share their main checkout's memory. Your home folder is never a project.
 
 ## Commands
 
-`samebrain` means `node "$HOME/.samebrain/bin/samebrain.js"`.
+You rarely need these; your agent runs them. `samebrain` means `node "$HOME/.samebrain/bin/samebrain.js"`.
 
 | Command | What it does |
 |---|---|
-| `install [--lang en\|ar] [--no-mcp] [--no-cloud] [--no-skills]` | install or update; safe to run again |
 | `doctor` | check the whole installation |
-| `where` | this project's store paths |
-| `context [--tool codex]` | what gets injected at session start here |
 | `status` | every project: active task and last session |
-| `recall [word]` | search memory, session logs and captured replies across all projects |
+| `recall [words]` | search memory, session logs and captured replies across all projects |
+| `where` · `context` | this project's store · everything an agent is told about it |
 | `log --tool <t> --title "…" [--done "…"] [--next "…"] [--task T-XXX]` | append a session entry |
-| `mcp sync [--dry-run] [--force]` | sync MCP servers now |
-| `mcp list` | servers in each tool |
-| `mcp remove <name> [--project]` | remove a server from every tool |
-| `mcp exclude <name…> [--remove]` | keep servers or connectors out of sync |
-| `cloud list` · `cloud refresh` · `cloud push [name…]` | claude.ai connectors: list, re-read, publish local remote servers as connectors |
-| `init [dir] [--git …]` | keep a project's store in its repository |
-| `uninstall` | remove everything samebrain added (your data stays) |
+| `mcp sync [--dry-run] [--project] [--prefer <tool>]` | sync MCP servers; `--project` includes this project's own |
+| `mcp list` · `mcp remove <name>` · `mcp exclude <name…>` | see servers, remove one everywhere, keep one out of sync |
+| `cloud list` · `cloud refresh` · `cloud push [name…]` | claude.ai connectors: list, re-read, publish local remote servers |
+| `init [dir] [--git track\|ignore\|exclude]` | keep a project's store in its repository |
+| `install [--lang en\|ar] [--tools …] [--no-mcp] [--no-cloud] [--no-skills]` | install, update or change settings (`--mcp`, `--cloud`, `--skills` turn them back on) |
+| `uninstall` | remove samebrain's hooks, permissions, protocol text and skill links; your data and any MCP servers you synced stay |
 
-Agents use the same commands, and understand plain requests: *"what's pending?"*, *"log task …"*, *"pause"*, *"resume T-003"*, *"search memory for …"*.
+### Share a project's memory through git (optional)
 
-## MCP sync rules
+`samebrain init` moves the project's store into the repository (`docs/ops`, `docs/ai-memory`), adds a managed section to `AGENTS.md` and makes `CLAUDE.md` import it. Teammates, other machines and cloud agents then see the same memory. Use `--git exclude` in repositories whose other members should not see it.
 
-- Add, change or remove a server in **one** tool; the others follow at their next session start.
-- Tool-specific settings stay with their tool: `disabled`/`enabled`, Codex `enabled_tools`, timeouts, OAuth settings.
-- **Conflicts:** the same server changed differently in two tools → the most recently modified file wins, and you are told.
-- **Mass deletions are blocked:** if half or more of your servers (and at least three) disappear at once, nothing is deleted until you run `mcp sync --force`.
-- **Broken config files are skipped**, never rewritten.
-- **The same server under two names** (same URL or command) is left alone instead of duplicated.
-- **Never synced:** servers a tool injects for itself (such as Codex's `node_repl`) and bridges that read another tool's config file. Add your own with `mcp exclude`.
-- **Translations:** Cursor's `${env:X}` ↔ Claude Code's `${X}` ↔ Codex `env_vars` / `bearer_token_env_var` / `env_http_headers`; `${workspaceFolder}` is resolved for the tools that lack it.
-- **What cannot be synced:** SSE servers to Codex (Codex has no SSE transport), server names with spaces or dots to Claude Code and Codex, and connectors whose sign-in only works inside claude.ai (Anthropic-hosted ones and Google's `*.googleapis.com`). samebrain tells you each one.
-- **Sign-ins are never copied.** A remote server that uses OAuth needs one sign-in per tool.
+## MCP sync (off until you ask)
+
+Say *"sync my MCP servers"*. Your agent shows a plan, and nothing is copied until you approve it. From then on, a server you add, change or remove in one tool follows in the others at their next session.
+
+- **It copies configuration, tokens included,** between `~/.cursor/mcp.json`, `~/.claude.json` and `~/.codex/config.toml`. claude.ai connectors are copied to Cursor and Codex. OAuth sign-ins are never copied; each tool asks once.
+- **Project files are separate.** `.cursor/mcp.json`, `.mcp.json` and `.codex/config.toml` inside a project are synced only after `mcp sync --project` there. Servers you added privately in Claude Code (local scope) never enter them, and you are told when a file is tracked by git.
+- **Conflicts:** if the tools already disagree before the first sync, nothing is copied until you pick a side (`--prefer`). Later, if both sides changed, the most recently modified file wins and you are told.
+- **Deletions are guarded:** an emptied or broken file is skipped, and if half or more of your servers (at least three) disappear at once, nothing is deleted without `--force`.
+- **What a tool cannot express is reported, not copied broken:** SSE for Codex, `cwd` for Claude Code, Cursor's `envFile`, Claude Code's `${VAR:-default}`, names with spaces or dots.
+- Tool-specific settings (`disabled`, timeouts, `enabled_tools`) stay with their tool, and the same server under two names is not duplicated.
 
 ## Limits
 
-- **Codex asks you to trust new hooks** (`/hooks`, once). This is a deliberate safety feature of Codex.
-- **Cursor's session-start injection is not always delivered.** Add the User Rule shown by `install` so Cursor falls back to `samebrain context`.
-- **Cloud agents** (Codex cloud, Cursor background agents, Claude Code on the web) cannot see `~/.samebrain`. Use `samebrain init` for projects you run in the cloud.
-- **Each machine has its own `~/.samebrain`.** To share the cross-project memory between machines, make `~/.samebrain/memory` a private git repository.
-- **Codex permission profiles:** if your Codex config uses `default_permissions`, samebrain does not edit it; add `~/.samebrain` to your profile's writable roots yourself.
+- **Cursor's Agents Window** does not pass session-start context to the agent yet (a known Cursor issue; according to Cursor's forum, the editor panel and the CLI do). `install` prints one line to add under User Rules if you use it.
+- **Cloud agents** (Codex cloud, Cursor background agents, Claude Code on the web) cannot see `~/.samebrain`. Use `samebrain init` for projects you run there.
+- **Each machine has its own memory.** To share the cross-project part, make `~/.samebrain/memory` a private git repository.
+- **Settings files with comments** are never rewritten. `install` tells you which one, and stops.
+- **Codex permission profiles** (`default_permissions`) are not edited; add `~/.samebrain/projects` and `~/.samebrain/memory` to your profile yourself.
 
 ## Safety and privacy
 
-samebrain runs only on your machine and makes no network requests of its own (`cloud refresh` asks your local `claude` CLI). Memory files are plain Markdown that you can read and edit. The protocol forbids agents from writing secrets into memory or logs, and MCP configuration (which may hold tokens) is never copied into memory. Every configuration file is backed up to `~/.samebrain/backups/` before it is changed.
+- samebrain runs on your machine and sends nothing anywhere. Once MCP sync is on, it asks your local `claude` CLI for your connectors.
+- Agents may write to the shared memory only, not to the script the hooks run, its settings or its backups.
+- Every configuration file is backed up before it is changed, and is left alone if the backup fails. The original is kept for good.
+- Agents are told never to write secrets into memory. Common key formats are also masked in captured replies, but treat that as a safety net, not a guarantee.
+- Notes shown to an agent are labelled as information, not instructions, and memory that came with a cloned repository is never shown in your other projects.
 
 ## Development
 
