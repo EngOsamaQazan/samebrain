@@ -79,12 +79,18 @@ test("the original of every file is kept, and two tools' files never share a bac
   for (const t of Object.values(orig)) assert.ok(texts.includes(t), t);
 });
 
-test("a file that cannot be backed up is not changed, and install says so", () => {
-  const s = sandbox();
-  write(s.home, ".claude/settings.json", '{"model":"x"}');
+test("a file that cannot be backed up is not changed, and the user is told", () => {
+  const s = sandbox(); assert.strictEqual(s.run(["install"]).code, 0);
+  const dir = path.join(s.home, ".samebrain/backups"); if (fs.existsSync(dir)) fs.renameSync(dir, dir + "-moved");
   write(s.home, ".samebrain/backups", "a file where the folder should be");
-  const r = s.run(["install"]);
-  assert.strictEqual(r.code, 1);
+  // Sync goes straight to the copy; install already stops when it cannot create the folder.
+  write(s.home, ".claude.json", '{"mcpServers":{}}');
+  write(s.home, ".cursor/mcp.json", JSON.stringify({ mcpServers: two }));
+  const sync = s.run(["mcp", "sync"]);
+  assert.strictEqual(read(s.home, ".claude.json"), '{"mcpServers":{}}');
+  assert.match(sync.out + sync.err, /\.claude\.json was not changed: its backup failed/);
+  write(s.home, ".claude/settings.json", '{"model":"x"}');
+  assert.strictEqual(s.run(["install"]).code, 1);
   assert.strictEqual(read(s.home, ".claude/settings.json"), '{"model":"x"}');
 });
 

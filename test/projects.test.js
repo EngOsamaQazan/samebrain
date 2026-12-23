@@ -39,9 +39,12 @@ test("a git worktree shares its main checkout's memory; an old store of its own 
   const main = project(s.home, "main", false); git(main, "init", "-q"); git(main, "commit", "-q", "--allow-empty", "-m", "i");
   const wt = path.join(s.home, "code", "wt"); git(main, "worktree", "add", "-q", wt);
   s.run(["log", "--tool", "codex", "--title", "MAINWORK"], { cwd: main });
-  assert.match(start(s, "claude", "w", wt), /MAINWORK/);
+  // This project's own section: 3.0.0 also showed the text, but under "Other projects".
+  const recent = (ctx) => (ctx.split("## Recent sessions in this project")[1] || "").split("\n## ")[0];
+  assert.match(recent(start(s, "claude", "w", wt)), /MAINWORK/);
   s.run(["log", "--tool", "claude", "--title", "WTWORK"], { cwd: wt });
-  assert.match(s.run(["context"], { cwd: main }).out, /WTWORK/);
+  assert.match(recent(s.run(["context"], { cwd: main }).out), /WTWORK/);
+  assert.strictEqual(s.run(["status"]).out.match(/^● /gm).length, 1);
   const old = path.join(s.home, "code", "wt-old"); git(main, "worktree", "add", "-q", old);
   const id = "wt-old-" + require("crypto").createHash("sha256").update(process.platform === "win32" ? old.replace(/\\/g, "/").toLowerCase() : old).digest("hex").slice(0, 8);
   write(s.home, `.samebrain/projects/${id}/ops/SESSION_LOG.md`, "# log\n\n## 2026-01-01 10:00 | Codex | - | OLDWT\n");
