@@ -22,7 +22,7 @@ process.exit(1);`);
   // linkedHome: HOME is a symlink to the real folder, as on machines whose home folder is linked.
   const homeVar = linkedHome ? path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "samebrain-link-"))), "home") : home;
   if (linkedHome) fs.symlinkSync(home, homeVar, "dir");
-  const env = { ...process.env, HOME: homeVar, USERPROFILE: homeVar, CLAUDE_BIN: fake };
+  const env = { ...process.env, HOME: homeVar, USERPROFILE: homeVar, CLAUDE_BIN: fake, SAMEBRAIN_OPEN: "0" }; // tests never open the real Codex
   fs.writeFileSync(path.join(home, "claude-calls.txt"), "");
   for (const k of ["SAMEBRAIN_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "AI_HUB_HOME", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]) delete env[k];
   const run = (args, opt = {}) => {

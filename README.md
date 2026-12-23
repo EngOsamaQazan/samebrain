@@ -18,7 +18,7 @@ Install samebrain for me by following https://raw.githubusercontent.com/EngOsama
 ثبّت لي samebrain باتباع التعليمات في https://raw.githubusercontent.com/EngOsamaQazan/samebrain/main/INSTALL.md
 ```
 
-That is the whole setup: one command, no questions, nothing to configure per project. It needs Node.js 18 or newer. If you use Codex, it will ask you once to trust the new hooks (`/hooks`); that is Codex's own safety rule. Paste the same sentence again to update.
+That is the whole setup: one command, no questions, nothing to configure per project. It needs Node.js 18 or newer. If you use Codex, the installer opens a Codex window that asks about the new hooks: choose **Trust all and continue**, then close it. If no window appears, use Settings → Hooks → User config → **Trust all** in the Codex app. Only you can give that approval; that is Codex's own safety rule. samebrain works in Codex without it, but does not load the memory and save replies by itself. Paste the same sentence again to update.
 
 ## Use
 
@@ -68,7 +68,7 @@ You rarely need these; your agent runs them. `samebrain` means `node "$HOME/.sam
 | `mcp list` · `mcp remove <name>` · `mcp exclude <name…>` | see servers, remove one everywhere, keep one out of sync |
 | `cloud list` · `cloud refresh` · `cloud push [name…]` | claude.ai connectors: list, re-read, publish local remote servers |
 | `init [dir] [--git track\|ignore\|exclude]` | keep a project's store in its repository |
-| `install [--lang en\|ar] [--tools …] [--no-mcp] [--no-cloud] [--no-skills]` | install, update or change settings (`--mcp`, `--cloud`, `--skills` turn them back on) |
+| `install [--lang en\|ar] [--tools …] [--no-mcp] [--no-cloud] [--no-skills] [--no-open]` | install, update or change settings (`--mcp`, `--cloud`, `--skills` turn them back on) |
 | `uninstall` | remove samebrain's hooks, permissions, protocol text and skill links; your data and any MCP servers you synced stay |
 
 ### Share a project's memory through git (optional)

@@ -14,30 +14,30 @@ The command downloads one file from GitHub and writes to the user's home folder.
 macOS, Linux, or Git Bash:
 
 ```bash
-npx -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v3.1.1 install
+npx -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v3.2.0 install
 ```
 
 Windows PowerShell or cmd:
 
 ```powershell
-npx.cmd -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v3.1.1 install
+npx.cmd -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v3.2.0 install
 ```
 
 Only if `npx` is missing or fails to download:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v3.1.1/bin/samebrain.js -o /tmp/samebrain.js && node /tmp/samebrain.js install
+curl -fsSL https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v3.2.0/bin/samebrain.js -o /tmp/samebrain.js && node /tmp/samebrain.js install
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v3.1.1/bin/samebrain.js -OutFile "$env:TEMP\samebrain.js"; node "$env:TEMP\samebrain.js" install
+irm https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v3.2.0/bin/samebrain.js -OutFile "$env:TEMP\samebrain.js"; node "$env:TEMP\samebrain.js" install
 ```
 
 ## 3. Report
 
 `install` checks its own work.
 
-- **Exit code 0:** relay its closing message (from "samebrain is ready" to the end) to the user in their language. Keep the commands and the Cursor rule exactly as printed. They are for the user, so do not run them yourself. Leave out npm's own notices, and add no steps of your own.
+- **Exit code 0:** relay its closing message (from "samebrain is ready" to the end) to the user in their language. Keep the commands and the Cursor rule exactly as printed. They are for the user, so do not run them yourself, and never approve Codex's hooks on the user's behalf. Leave out npm's own notices, and add no steps of your own.
 - **Any other exit code:** samebrain is not ready. Show the user the lines marked `✗`, help fix them, and run the same command again. Never report success.
 
 ## What it changes

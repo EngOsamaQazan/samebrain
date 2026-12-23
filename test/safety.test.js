@@ -263,11 +263,34 @@ test("install fails loudly: no tools, or a settings file it will not rewrite", (
 test("the closing message lists only what is left to do", () => {
   const only = sandbox({ tools: ["claude"] }).run(["install"]).out;
   assert.match(only, /samebrain is ready\. Claude Code now shares one memory/); assert.doesNotMatch(only, /\/hooks|User Rules|MCP servers/);
-  const s = sandbox(); assert.match(s.run(["install"]).out, /type \/hooks and trust/);
+  const s = sandbox(); assert.match(s.run(["install"]).out, /Settings → Hooks → User config → "Trust all"/);
   assert.match(s.run(["doctor"]).out, /Codex hooks have not run yet/);
   s.hook("session-start", "codex", { session_id: "c", cwd: project(s.home) });
-  assert.doesNotMatch(s.run(["install"]).out, /type \/hooks and trust/);
+  assert.doesNotMatch(s.run(["install"]).out, /Trust all/);
   assert.match(s.run(["doctor"]).out, /Codex hooks last ran/);
+});
+
+test("install lets Codex ask the user about the hooks once, and never answers for them", () => {
+  const s = sandbox(), seen = s.p("opened.txt"), env = { SAMEBRAIN_OPEN: s.p("codex.js"), CODEX_THREAD_ID: "inside" };
+  // A stand-in for Codex: "app-server" reports the trust in trust.txt, anything else is a visible start.
+  write(s.home, "codex.js", `const fs = require("fs"), status = () => fs.readFileSync(${JSON.stringify(s.p("trust.txt"))}, "utf8");
+    if (process.argv[2] !== "app-server") { fs.appendFileSync(${JSON.stringify(seen)}, process.cwd() + " " + process.argv.length + " " + (process.env.CODEX_THREAD_ID || "clean") + "\\n"); process.exit(0); }
+    require("readline").createInterface({ input: process.stdin }).on("line", (l) => { const m = JSON.parse(l); if (!m.id) return;
+      const hook = (command, trustStatus) => ({ command, trustStatus });
+      console.log(JSON.stringify({ id: m.id, result: m.method === "hooks/list" ? { data: [{ hooks: [hook("node other.js", "untrusted"), hook("node samebrain.js hook capture", status())] }] } : {} })); });`);
+  const trust = (t) => write(s.home, "trust.txt", t);
+  trust("untrusted");
+  assert.doesNotMatch(s.run(["install", "--no-open"], { env }).out, /I opened/);
+  assert.ok(!fs.existsSync(seen));
+  assert.match(s.run(["install"], { env }).out, /I opened a Codex window.*"Trust all and continue"/);
+  const again = s.run(["install"], { env }).out;
+  assert.doesNotMatch(again, /I opened/); assert.match(again, /User config → "Trust all"/);
+  assert.strictEqual(fs.readFileSync(seen, "utf8"), `${s.p(".samebrain")} 2 clean\n`);
+  assert.match(s.run(["doctor"], { env }).out, /Codex hooks have not run yet/);
+  trust("trusted");
+  assert.doesNotMatch(s.run(["install"], { env }).out, /Trust all/);
+  assert.match(s.run(["doctor"], { env }).out, /Codex hooks are trusted/);
+  assert.doesNotMatch(read(s.home, ".codex/config.toml") + read(s.home, ".codex/hooks.json"), /trust/i);
 });
 
 test("the version in the install instructions is the version of the script", () => {

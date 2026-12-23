@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0
+
+- Approving the hooks in Codex no longer means searching for a setting: `install` opens a Codex window once, where Codex asks "Hooks need review" and the user chooses "Trust all and continue". It works with the Codex CLI, the desktop app and the editor extensions. The answer itself stays with the user. `--no-open` turns this off.
+- `install` and `doctor` ask Codex whether the hooks are trusted, and say nothing more about it once they are.
+- The closing message says where the same setting is in the desktop app, and that samebrain already works in Codex without it.
+
 ## 3.1.1
 
 - On Windows, a project opened by its short path name (such as `C:\Users\LONGNA~1\…`) is now the same project as under its full name. Before, a git worktree opened that way got a separate memory.

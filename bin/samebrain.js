@@ -15,7 +15,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 
-const VERSION = "3.1.1";
+const VERSION = "3.2.0";
 const IS_WIN = process.platform === "win32";
 const HOME = os.homedir();
 const HUB = process.env.SAMEBRAIN_HOME || path.join(HOME, ".samebrain");
@@ -1642,20 +1642,87 @@ function unlinkSkillsInto(rootDir) {
 const DONE = {
   en: {
     and: " and ", ready: (t) => `samebrain is ready. ${t} now share${/ and |,/.test(t) ? "" : "s"} one memory for every project, starting with your next session.`,
-    codex: "One step left: in Codex, type /hooks and trust the samebrain hooks (desktop app: Settings → Hooks).",
+    codexOpened: "One last step: I opened a Codex window that asks about the new hooks. Choose \"Trust all and continue\" in it, then close it. If you do not see the question: in the Codex app, Settings → Hooks → User config → \"Trust all\".",
+    codex: "One last step in Codex: Settings → Hooks → User config → \"Trust all\" (Codex in a terminal: type /hooks).",
+    codexWhy: "samebrain already works in Codex without it, but only this lets it load the memory and save replies automatically.",
     cursor: "Only if you use Cursor's Agents Window: add this in Cursor Settings → Rules → User Rules:",
     tryIt: "Try it: open any project and ask \"what's pending?\"",
     mcp: "Optional: say \"sync my MCP servers\" to see what could be shared between your tools. Nothing is copied until you approve.",
   },
   ar: {
     and: " و ", ready: (t) => `samebrain جاهز. ذاكرة واحدة لكل مشروع في ${t}، بدءاً من جلستك التالية.`,
-    codex: "بقيت خطوة واحدة: اكتب /hooks في Codex ووافق على خطّافات samebrain (في تطبيق سطح المكتب: Settings → Hooks).",
+    codexOpened: "بقيت خطوة واحدة: فتحتُ لك نافذة Codex تسألك عن الخطّافات الجديدة. اختر فيها «Trust all and continue» ثم أغلقها. إن لم يظهر السؤال: في تطبيق Codex افتح Settings ← Hooks ← User config ← «Trust all».",
+    codex: "بقيت خطوة واحدة في Codex: افتح Settings ← Hooks ← User config ← «Trust all» (في Codex داخل الطرفية: اكتب /hooks).",
+    codexWhy: "يعمل samebrain في Codex من دونها، لكنها تجعله يحمّل الذاكرة ويحفظ الردود تلقائياً.",
     cursor: "فقط إن كنت تستخدم Agents Window في Cursor: أضف هذا السطر في Cursor Settings → Rules → User Rules:",
     tryIt: "جرّبه: افتح أي مشروع واسأل «ما المعلّق؟»",
     mcp: "اختياري: قل «زامن خوادم MCP» لترى ما يمكن مشاركته بين أدواتك. لا يُنسخ شيء قبل موافقتك.",
   },
 };
 const CURSOR_RULE = `Follow the samebrain protocol. If no samebrain context was injected at session start, run: ${CMD} context`;
+/** The Codex programs on this machine, as [command, ...first arguments]. The desktop app and the editor extensions bring their own. */
+function* codexPrograms() {
+  const own = process.env.SAMEBRAIN_OPEN; // "0" = never look for Codex; a script = use it instead (tests)
+  if (own === "0") return;
+  if (own) return yield [process.execPath, own];
+  const exe = IS_WIN ? "codex.exe" : "codex", files = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
+  for (const d of (process.env.PATH || "").split(path.delimiter).filter(path.isAbsolute)) {
+    const js = path.join(d, "node_modules", "@openai", "codex", "bin", "codex.js"); // npm on Windows: codex.cmd only wraps this
+    if (exists(path.join(d, exe))) yield [path.join(d, exe)]; else if (IS_WIN && exists(js)) yield [process.execPath, js];
+  }
+  if (IS_WIN) {
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-Command", "(Get-AppxPackage OpenAI.Codex).InstallLocation"], { encoding: "utf8", timeout: 15000, windowsHide: true });
+    for (const d of (r.stdout || "").split(/\r?\n/).filter(Boolean)) yield [path.join(d.trim(), "app", "resources", exe)];
+  }
+  if (process.platform === "darwin") for (const a of ["/Applications", path.join(HOME, "Applications")]) for (const n of ["Codex", "ChatGPT"]) yield [path.join(a, n + ".app", "Contents", "Resources", exe)];
+  for (const e of [".vscode", ".cursor"]) {
+    const root = path.join(HOME, e, "extensions");
+    for (const x of files(root).filter((n) => n.startsWith("openai.chatgpt-")).sort().reverse()) for (const p of files(path.join(root, x, "bin"))) yield [path.join(root, x, "bin", p, exe)];
+  }
+}
+/** Asks Codex itself (read-only) whether samebrain's hooks still wait for the user: "waiting", "trusted", or "" when this Codex cannot say. */
+function codexTrust(prog) {
+  const ask = String.raw`const [cwd, cmd, ...args] = process.argv.slice(1), p = require("child_process").spawn(cmd, [...args, "app-server"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const send = (o) => p.stdin.write(JSON.stringify(o) + "\n"), end = (t) => { process.stdout.write(t); p.kill(); process.exit(); }; let buf = "";
+    p.on("error", () => end("")); p.on("exit", () => end("")); p.stdin.on("error", () => {});
+    p.stdout.on("data", (d) => { buf += d; const lines = buf.split("\n"); buf = lines.pop(); for (const l of lines) { let m; try { m = JSON.parse(l); } catch { continue; }
+      if (m.id === 1) { send({ method: "initialized" }); send({ id: 2, method: "hooks/list", params: { cwds: [cwd] } }); }
+      if (m.id === 2) { const h = ((m.result || {}).data || []).flatMap((e) => e.hooks || []).filter((x) => /samebrain\.js/.test(x.command || "") && x.trustStatus);
+        end(!h.length ? "" : h.some((x) => x.trustStatus === "untrusted" || x.trustStatus === "modified") ? "waiting" : "trusted"); } } });
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: "samebrain", version: "3" } } });`;
+  const r = spawnSync(process.execPath, ["-e", ask, HUB, ...prog], { encoding: "utf8", timeout: 15000, windowsHide: true });
+  return r.error ? "" : (r.stdout || "").trim();
+}
+/** Only the user can trust hooks. Codex asks for that when it starts in a terminal, so open it in a new window and let them answer.
+ * In samebrain's own folder: in a project, "Trust all" could cover that project's hooks too. */
+function openCodex(prog) {
+  const dir = HUB, env = { ...process.env };
+  for (const k of Object.keys(env)) if (/^CODEX_/.test(k) && k !== "CODEX_HOME") delete env[k]; // it is not part of the Codex chat that may be running us
+  const opt = { cwd: dir, env, stdio: "ignore", timeout: 15000 }, done = (r) => !r.error && r.status === 0;
+  if (process.env.SAMEBRAIN_OPEN) return done(spawnSync(prog[0], prog.slice(1), opt));
+  if (process.env.CI || process.env.SSH_CONNECTION) return false; // nobody would see the window
+  if (IS_WIN) return done(spawnSync("cmd.exe", ["/d", "/s", "/c", `"start "Codex" /D "${dir}" ${prog.map((x) => `"${x}"`).join(" ")}"`], { ...opt, windowsVerbatimArguments: true }));
+  const q = (x) => `'${x.replace(/'/g, "'\\''")}'`, file = path.join(HUB, "state", "codex-review.command");
+  writeFile(file, `#!/bin/sh\ncd ${q(dir)} && exec ${prog.map(q).join(" ")}\n`); fs.chmodSync(file, 0o755);
+  if (process.platform === "darwin") return done(spawnSync("open", [file], opt));
+  if (!(process.env.DISPLAY || process.env.WAYLAND_DISPLAY) || !done(spawnSync("which", ["x-terminal-emulator"], opt))) return false;
+  spawn("x-terminal-emulator", ["-e", file], { cwd: dir, env, stdio: "ignore", detached: true }).on("error", () => {}).unref();
+  return true;
+}
+/** "trusted", "opened" (the question is now on the user's screen) or "" (they have to find it themselves). */
+function askCodexTrust(open) {
+  const once = path.join(HUB, "state", "codex-opened"); // an update never opens it again
+  for (const prog of codexPrograms()) {
+    if (!exists(prog[prog.length - 1])) continue;
+    const t = codexTrust(prog);
+    if (t === "trusted") return t;
+    if (t !== "waiting") continue;
+    if (!open || exists(once) || !openCodex(prog)) return "";
+    writeFile(once, stamp() + "\n");
+    return "opened";
+  }
+  return "";
+}
 function cmdInstall(flags) {
   const say = (m) => console.log(m);
   const cfgFile = path.join(HUB, "config.json");
@@ -1701,7 +1768,10 @@ function cmdInstall(flags) {
   const T = DONE[lang], names = TOOLS.filter(on).map((t) => TOOL_LABEL[t]);
   const list = names.length > 1 ? names.slice(0, -1).join(lang === "ar" ? "، " : ", ") + T.and + names[names.length - 1] : names[0];
   say(`\n${T.ready(list)}`);
-  if (on("codex") && !hooksLastRan("codex")) say(`\n${T.codex}`);
+  if (on("codex") && !flags["no-hooks"] && !hooksLastRan("codex")) {
+    const trust = askCodexTrust(!flags["no-open"]);
+    if (trust !== "trusted") say(`\n${trust ? T.codexOpened : T.codex}\n${T.codexWhy}`);
+  }
   if (on("cursor")) say(`\n${T.cursor}\n${CURSOR_RULE}`);
   say(`\n${T.tryIt}`);
   if (names.length > 1 && !mcpApproved(cfg) && cfg.mcp.sync !== false) say(T.mcp);
@@ -1877,7 +1947,9 @@ function cmdDoctor(flags, quiet) {
   }
   if (cfg.tools.codex !== false && detected.codex()) {
     const ran = hooksLastRan("codex");
-    if (ran) ok(`Codex hooks last ran ${stamp(new Date(ran))}`); else warn("Codex hooks have not run yet: in Codex, type /hooks and trust them (desktop app: Settings → Hooks), then start a session");
+    if (ran) ok(`Codex hooks last ran ${stamp(new Date(ran))}`);
+    else if (!quiet && askCodexTrust(false) === "trusted") ok("Codex hooks are trusted; they run from the next Codex session");
+    else warn("Codex hooks have not run yet: in Codex, open Settings → Hooks → User config → \"Trust all\" (in a terminal: type /hooks)");
     try {
       const t = parseToml(exists(path.join(CODEX_DIR, "config.toml")) ? readText(path.join(CODEX_DIR, "config.toml")) : "").data;
       const roots = ((t.sandbox_workspace_write || {}).writable_roots || []).filter((x) => typeof x === "string");
@@ -1944,7 +2016,7 @@ function list2legacy(hooks) {
 // ───────────────────────────── CLI ─────────────────────────────
 const V = "value", B = "boolean";
 const FLAGS = {
-  install: { lang: V, tools: V, node: V, mcp: B, "no-mcp": B, cloud: B, "no-cloud": B, skills: B, "no-skills": B, "no-hooks": B, yes: B },
+  install: { lang: V, tools: V, node: V, mcp: B, "no-mcp": B, cloud: B, "no-cloud": B, skills: B, "no-skills": B, "no-hooks": B, "no-open": B, yes: B },
   uninstall: { yes: B }, init: { git: V }, doctor: { cwd: V }, status: {}, where: { cwd: V }, recall: {}, version: {},
   context: { tool: V, cwd: V }, log: { tool: V, title: V, done: V, next: V, notes: V, task: V, cwd: V },
   mcp: { "dry-run": B, force: B, project: B, remove: B, prefer: V, cwd: V, yes: B }, cloud: { "dry-run": B, force: B, "no-sync": B, yes: B },
@@ -1982,7 +2054,7 @@ function parseArgs(argv, spec) {
 /** --x / --no-x (also =true / =false): true, false, or undefined when neither was given. */
 const toggle = (flags, k) => (flags["no-" + k] !== undefined ? !flags["no-" + k] : flags[k]);
 const USAGE = `samebrain ${VERSION} — one memory for Cursor, Claude Code and Codex
-  samebrain install [--lang en|ar] [--tools cursor,claude,codex] [--node <path>] [--[no-]mcp] [--[no-]cloud] [--[no-]skills] [--no-hooks]
+  samebrain install [--lang en|ar] [--tools cursor,claude,codex] [--node <path>] [--[no-]mcp] [--[no-]cloud] [--[no-]skills] [--no-hooks] [--no-open]
   samebrain doctor | status | where | context [--tool codex] [--cwd DIR] | recall [words]
   samebrain log --tool <cursor|claude|codex> --title "…" [--done "…"] [--next "…"] [--notes "…"] [--task T-XXX]
   samebrain mcp sync [--dry-run] [--project] [--prefer <tool>] [--force] | mcp list | mcp remove <name> [--project] | mcp exclude <name…> [--remove]
