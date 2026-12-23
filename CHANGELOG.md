@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.1
+
+- On Windows, a project opened by its short path name (such as `C:\Users\LONGNA~1\…`) is now the same project as under its full name. Before, a git worktree opened that way got a separate memory.
+- Two regression tests now fail on 3.0.0 as intended.
+
 ## 3.1.0
 
 Installing is now one pasted sentence: one command, no questions, no git needed. This release also fixes what an adversarial review of 3.0.0 found. Update by pasting the install sentence again; data, settings and existing hooks are kept.

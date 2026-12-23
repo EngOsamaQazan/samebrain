@@ -45,10 +45,20 @@ test("a git worktree shares its main checkout's memory; an old store of its own 
   s.run(["log", "--tool", "claude", "--title", "WTWORK"], { cwd: wt });
   assert.match(recent(s.run(["context"], { cwd: main }).out), /WTWORK/);
   assert.strictEqual(s.run(["status"]).out.match(/^● /gm).length, 1);
-  const old = path.join(s.home, "code", "wt-old"); git(main, "worktree", "add", "-q", old);
+  const old = path.join(fs.realpathSync.native(s.home), "code", "wt-old"); git(main, "worktree", "add", "-q", old);
   const id = "wt-old-" + require("crypto").createHash("sha256").update(process.platform === "win32" ? old.replace(/\\/g, "/").toLowerCase() : old).digest("hex").slice(0, 8);
   write(s.home, `.samebrain/projects/${id}/ops/SESSION_LOG.md`, "# log\n\n## 2026-01-01 10:00 | Codex | - | OLDWT\n");
   assert.match(s.run(["context"], { cwd: old }).out, /OLDWT/);
+});
+
+test("a project opened by its Windows short name is the same project", { skip: process.platform !== "win32" }, (t) => {
+  const s = sandbox(); s.run(["install"]); const p = project(s.home, "a long project name");
+  const short = spawnSync("cmd.exe", ["/d", "/c", "for %I in (.) do @echo %~sI"], { cwd: p, encoding: "utf8" }).stdout.trim();
+  if (!/~\d[^\\]*$/.test(short)) return t.skip("short names are off on this drive");
+  s.run(["log", "--tool", "codex", "--title", "LONGNAME"], { cwd: p });
+  s.run(["log", "--tool", "claude", "--title", "SHORTNAME"], { cwd: short });
+  assert.strictEqual(s.run(["status"]).out.match(/^● /gm).length, 1);
+  assert.match(s.run(["context"], { cwd: p }).out, /SHORTNAME/);
 });
 
 test("without git, a command in a subfolder belongs to the project that was opened; opening a parent folder swallows nothing", () => {

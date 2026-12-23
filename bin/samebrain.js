@@ -15,7 +15,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 
-const VERSION = "3.1.0";
+const VERSION = "3.1.1";
 const IS_WIN = process.platform === "win32";
 const HOME = os.homedir();
 const HUB = process.env.SAMEBRAIN_HOME || path.join(HOME, ".samebrain");
@@ -40,7 +40,9 @@ const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { retu
 const readText = (p) => fs.readFileSync(p, "utf8").replace(/^\uFEFF/, "");
 const mtime = (p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } };
 // Symlinks are resolved (macOS /var → /private/var, a linked home): process.cwd() is always the real path, HOME may not be.
-const real = (p) => { const a = path.resolve(p); try { return fs.realpathSync(a); } catch { const d = path.dirname(a); return d === a ? a : path.join(real(d), path.basename(a)); } };
+/** Windows short names (RUNNER~1) are expanded, since git reports the long one. Only those: the native call also rewrites subst and network drives. */
+const longName = (p) => { if (!IS_WIN || !/~\d/.test(p)) return p; try { return fs.realpathSync.native(p); } catch { return p; } };
+const real = (p) => { const a = path.resolve(p); try { return longName(fs.realpathSync(a)); } catch { const d = path.dirname(a); return d === a ? a : path.join(real(d), path.basename(a)); } };
 const norm = (p) => { const r = real(p).replace(/\\/g, "/").replace(/\/+$/, ""); return IS_WIN ? r.toLowerCase() : r; };
 const tilde = (p) => (norm(p).startsWith(norm(HOME)) ? "~" + real(p).slice(real(HOME).length).replace(/\\/g, "/") : p);
 const cut = (s, n) => (s.length > n ? s.slice(0, Math.max(0, n - 1)).trimEnd() + "…" : s);
@@ -1140,7 +1142,7 @@ function cmdMcp(sub, flags, pos) {
 // A project is the nearest git root (or repo-mode store) above the working folder; with no repo, the folder itself.
 // Its store lives in the repo (docs/ops + docs/ai-memory) after `samebrain init`, otherwise in ~/.samebrain/projects/<id>/.
 function projectRoot(cwd) {
-  const start = path.resolve(cwd || process.cwd());
+  const start = longName(path.resolve(cwd || process.cwd()));
   if (norm(start) === norm(HUB) || norm(start).startsWith(norm(HUB) + "/")) return null;
   let dir = start;
   for (;;) {
@@ -1731,7 +1733,7 @@ function cmdWhere(flags) {
 }
 function cmdInit(dirArg, flags) {
   const cfg = loadConfig(); const lang = cfg.lang === "ar" ? "ar" : "en";
-  const ws = path.resolve(dirArg || projectRoot(process.cwd()) || process.cwd());
+  const ws = longName(path.resolve(dirArg || projectRoot(process.cwd()) || process.cwd()));
   if (!isDir(ws)) throw new Error(`not a directory: ${ws}`);
   if (norm(ws) === norm(HOME)) throw new Error("refusing to initialise the home directory as a project");
   const out = [];
