@@ -2038,7 +2038,7 @@ function list2legacy(hooks) {
   return false;
 }
 
-// ───────────── subscription sessions: route locally, never launch an inference ─────────────
+// ───────────── subscription sessions: ordinary queue commands never launch inference ───────
 // Execution is a pull by an already open session. In particular, 'claude -p' can silently
 // spend usage credits even after a successful subscription login. Never pipe a prompt to it.
 const ROUTE_MODELS = {
@@ -2162,6 +2162,8 @@ function subscriptionLogin(owner) {
       ok = r.status === 0 && a.loggedIn === true && a.authMethod === "claude.ai" &&
         (!a.apiProvider || a.apiProvider === "firstParty") && (!a.apiKeySource || a.apiKeySource === "none") &&
         ["pro", "max", "ultra"].includes(String(a.subscriptionType).toLowerCase());
+      if (ok && owner === "fable" && !["max", "ultra"].includes(String(a.subscriptionType).toLowerCase()))
+        ok = false;
     } catch { /* unexpected status is never an authorization */ }
   } else {
     const program = codexPrograms().next().value;
@@ -2290,10 +2292,53 @@ function cmdRouter(cmd, flags, pos) {
   throw new UsageError("invalid router arguments");
 }
 
+// Opt-in, single-job trial. Keep the persistent allowlist and live worker identities
+// untouched. Each stage is claimed under the same lock as a manual worker.
+async function runTrial(id, check, perform) {
+  const ws = commandProject(process.cwd());
+  if (!ws) throw new Error("run inside a dedicated trial directory");
+  const file = routePath(ws);
+  const original = currentJob(routeRead(file));
+  if (!original || original.id !== id) throw new Error("expected the current job ID");
+  const plan = routePlan(original.request);
+  const validate = (data, index) => {
+    const j = currentJob(data);
+    if (j?.id !== id || j.request !== original.request || j.steps.length !== plan.length ||
+        pendingStep(j) !== j.steps[index] || j.steps[index].state !== "queued" ||
+        !plan.every((s, i) => ["step","owner","model","stage","effort","tool"].every(k => s[k] === j.steps[i][k])))
+      throw new Error("job changed or is not queued");
+    return j;
+  };
+  const start = original.steps.indexOf(pendingStep(original));
+  validate(routeRead(file), start);
+  await check(original.request, plan.slice(start));
+  for (let i = start; i < plan.length; i++) {
+    const step = plan[i], key = crypto.randomUUID();
+    subscriptionLogin(step.owner);
+    const previous = routeChange(file, data => {
+      const j = validate(data, i);
+      Object.assign(j.steps[i], { state: "running", session: key });
+      return j.steps.slice(0, i).map(s => s.result);
+    });
+    const finish = (state, result) => routeChange(file, data => {
+      const j = currentJob(data), s = j && pendingStep(j);
+      if (j?.id !== id || s?.session !== key || s.state !== "running") throw new Error("claim lost");
+      delete s.session;
+      Object.assign(s, { state, result });
+      return jobView(j, data.included);
+    });
+    let result;
+    try { result = routeText(await perform(step, original.request, previous), 4000); }
+    catch (err) { finish("failed", "Trial stopped. Inspect local output before retrying."); throw err; }
+    const view = finish("done", result);
+    if (view.state === "done") return view;
+  }
+}
+
 // ───────────────────────────── CLI ─────────────────────────────
 const V = "value", B = "boolean";
 const FLAGS = {
-  router: { included: V }, route: { "dry-run": B, stdin: B }, worker: { wait: V },
+  trial: { "included-only": B, "tap-stdin": B }, router: { included: V }, route: { "dry-run": B, stdin: B }, worker: { wait: V },
   finish: { failed: B, stdin: B }, jobs: { stopped: B, wait: V },
   install: { lang: V, tools: V, node: V, mcp: B, "no-mcp": B, cloud: B, "no-cloud": B, skills: B, "no-skills": B, "no-hooks": B, "no-open": B, yes: B },
   uninstall: { yes: B }, init: { git: V }, doctor: { cwd: V }, status: {}, where: { cwd: V }, recall: {}, version: {},
@@ -2334,6 +2379,7 @@ function parseArgs(argv, spec) {
 const toggle = (flags, k) => (flags["no-" + k] !== undefined ? !flags["no-" + k] : flags[k]);
 const USAGE = `samebrain ${VERSION} — one memory for Cursor, Claude Code and Codex
   samebrain router [on --included opus,astra,fable | off]    only after verifying included use and paid extras off
+  samebrain trial <id> --included-only [--tap-stdin]       isolated queue demo, requires provider extras off
   samebrain route [--dry-run] <text or --stdin>             plan locally or enqueue for existing sessions
   samebrain worker [--wait 0..300] | finish <id> <step> [--failed] <text or --stdin>
   samebrain jobs [id [--wait 0..300]] | jobs retry|remove <id> [--stopped]
@@ -2345,7 +2391,7 @@ const USAGE = `samebrain ${VERSION} — one memory for Cursor, Claude Code and C
   samebrain init [dir] [--git track|ignore|exclude]     keep this project's store in the repo (shared through git)
   samebrain uninstall
   samebrain hook session-start|capture --tool <cursor|claude|codex>     (called by the tools)`;
-function main() {
+async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === "hook") {
     // a hook must never break a session, so its arguments are read leniently
@@ -2359,6 +2405,15 @@ function main() {
     const { flags, pos } = parseArgs(rest, FLAGS[cmd]);
     if (flags.help) return console.log(USAGE);
     if (["router", "route", "worker", "finish", "jobs"].includes(cmd)) console.log(JSON.stringify(cmdRouter(cmd, flags, pos), null, 2));
+    else if (cmd === "trial") {
+      if (pos.length !== 1 || !flags["included-only"]) throw new UsageError("confirm provider extras are off with trial ID --included-only");
+      if (!fs.existsSync(path.join(__dirname, "subscription-trial.js")))
+        throw new Error("trial requires the full Samebrain checkout, use node <checkout>/bin/samebrain.js");
+      const trial = require("./subscription-trial");
+      const driver = trial.driver({ findClaudeBin, codexPrograms, subscriptionLogin, tap: flags["tap-stdin"] ? fs.readFileSync(0, "utf8") : undefined });
+      const result = await runTrial(pos[0], driver.check, driver.perform);
+      console.log(JSON.stringify(result, null, 2));
+    }
     else if (cmd === "install") cmdInstall(flags);
     else if (cmd === "uninstall") cmdUninstall();
     else if (cmd === "init") cmdInit(pos[0], flags);
@@ -2376,4 +2431,4 @@ function main() {
   }
 }
 if (require.main === module) main();
-module.exports = { parseToml, tomlEditServers, tTable, ADAPTERS, syncScope, hash, stable, parseSessions, parseQueue, parseClaudeList, routePlan, projectRoot, storeFor, protocol, backup, VERSION };
+module.exports = { runTrial, parseToml, tomlEditServers, tTable, ADAPTERS, syncScope, hash, stable, parseSessions, parseQueue, parseClaudeList, routePlan, projectRoot, storeFor, protocol, backup, VERSION };

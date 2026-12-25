@@ -49,7 +49,33 @@ samebrain route --dry-run "حلّل المشروع، طوّر API للفواتي
 
 The local Arabic/English keyword rules map analysis and review to Fable 5.2, implementation and general work to Opus 5.6, and UI and terminal tasks to GPT-6.3 Astra. Every worker receives the original request, its assigned scope and previous results. Preview ambiguous wording, especially negations. A route is a suggestion, not permission to go beyond the request.
 
-### Billing boundary
+### Single-job subscription trial (checkout only)
+
+The explicit `trial` command starts real CLI turns for the synthetic tasks.json demo.
+Use a dedicated folder with public sample data and the checkout's `bin/samebrain.js`.
+This experiment does not install hooks or enable the persistent worker allowlist.
+It uses the local job ID and writes analysis.txt, summary.cjs, index.html and verification.txt.
+The page shows a static snapshot. The trial is scoped to this demo.
+
+Only use `trial ID --included-only` after checking Claude usage credits are disabled,
+Fable and Opus are included, and ChatGPT has included usage with paid extras off.
+This flag records your confirmation for one invocation. It cannot disable overages.
+Non-interactive Claude may spend credits without a prompt if enabled. The trial checks
+Claude subscription login, requires Max or Ultra for Fable, and checks Codex remaining
+allowance and absence of credits before each Codex launch. Stop if unsure.
+
+1. Copy the files from `examples/queue-demo` into a fresh folder outside this repository.
+   Rename checks.cjs to checks.test.cjs there. The six synthetic tasks exercise all four known states. The tests expect a flat
+   summary with total, queued, running, done and failed fields.
+2. Queue a task via `route "Analyze tasks.json, implement a Node function, design an Arabic RTL dashboard and run tests"`.
+3. Run `trial ID --included-only`. Each step receives previous results. Check `jobs ID`.
+   No retry is automatic. Inspect a failed job and its files before `jobs retry ID`.
+4. If Codex cannot start an isolated shell, a pending verification alone can accept
+   the local demo's four passing Node TAP cases via `trial ID --included-only --tap-stdin`.
+   Pass only freshly generated output from trusted local tests. This records a review
+   of host-run tests, and does not claim Codex executed them.
+
+### Billing boundary for ordinary route and worker commands
 
 - The router never sends inference requests, launches new model sessions, uses an API key or purchases credits. It assigns work to **existing** Claude Code and Codex sessions on the same machine. Only login status is probed at handoff.
 - Normal turns in those sessions consume their own allowance. Login status cannot verify remaining quota, model entitlement, the active reasoning level, paid credits or overage settings. **Leave routing off unless each enabled model is included and paid usage is disabled at the provider.** Do not enable Fable if it says “Requires usage credits”. Recheck when billing settings change. The allowlist is your confirmation, not a provider spending cap.
