@@ -3,10 +3,10 @@
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 
-function limits(command) {
+function limits(command, env = process.env) {
   return new Promise((resolve, reject) => {
     const p = spawn(command, ["app-server", "--forced-login-method", "chatgpt"], {
-      windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true, env, stdio: ["pipe", "pipe", "ignore"],
     });
     const timer = setTimeout(() => end(), 25000);
     function end(result) {

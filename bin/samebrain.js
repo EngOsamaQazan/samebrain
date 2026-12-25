@@ -1758,7 +1758,15 @@ function cmdInstall(flags) {
   if (!want.some((t) => detected[t]())) throw new Error(`none of ${want.map((t) => TOOL_LABEL[t]).join(", ")} was found on this machine; open one of them once, then run install again. Nothing was changed`);
   migrateLegacy(say);
   for (const d of ["bin", "state", "live", "projects", "backups", "memory/decisions", "memory/patterns", "memory/mistakes", "skill/samebrain"]) fs.mkdirSync(path.join(HUB, d), { recursive: true });
-  if (norm(__filename) !== norm(HUB_JS)) { fs.copyFileSync(__filename, HUB_JS); say(`✓ samebrain ${VERSION} → ${tilde(HUB_JS)}`); }
+  if (norm(__filename) !== norm(HUB_JS)) {
+    // A standalone download in a shared temp directory must not pick up sibling scripts.
+    const pkg = loadJson(path.join(__dirname, "..", "package.json")).data;
+    if (path.basename(__dirname) === "bin" && pkg?.name === "samebrain" && pkg.version === VERSION) {
+      for (const name of ["subscription-run.js","subscription-runtime.js","subscription-trial.js","trial-quota.js"])
+        fs.copyFileSync(path.join(__dirname, name), path.join(HUB,"bin",name));
+    }
+    fs.copyFileSync(__filename, HUB_JS); say(`✓ samebrain ${VERSION} → ${tilde(HUB_JS)}`);
+  }
   const cur = loadJson(cfgFile).data || {};
   if (flags.lang) cur.lang = flags.lang;
   if (flags.tools) cur.tools = Object.fromEntries(TOOLS.map((t) => [t, want.includes(t)]));
@@ -2038,9 +2046,9 @@ function list2legacy(hooks) {
   return false;
 }
 
-// ───────────── subscription sessions: ordinary queue commands never launch inference ───────
-// Execution is a pull by an already open session. In particular, 'claude -p' can silently
-// spend usage credits even after a successful subscription login. Never pipe a prompt to it.
+// ───────────── subscription sessions: manual workers and explicitly enabled runs ───────
+// Existing workers pull by default. Automatic execution requires the one-shot
+// flag or project opt-in. Login alone cannot prevent Claude from spending credits.
 const ROUTE_MODELS = {
   fable: { tool: "claude", model: "claude-fable-5-2" },
   opus: { tool: "claude", model: "claude-opus-5-6" },
@@ -2096,7 +2104,8 @@ function routeRead(file) {
     if (e.code === "ENOENT") return { version: 1, included: [], jobs: [] };
     throw new Error("router state unreadable, refusing to overwrite");
   }
-  if (data?.version !== 1 || !Array.isArray(data.included) || !Array.isArray(data.jobs) ||
+  if (data?.version !== 1 || (data.auto !== undefined && typeof data.auto !== "boolean") ||
+      !Array.isArray(data.included) || !Array.isArray(data.jobs) ||
       !data.included.every((k) => Object.hasOwn(ROUTE_MODELS, k)) ||
       !data.jobs.every((j) => j && typeof j.request === "string" && Array.isArray(j.steps) && j.steps.length &&
         j.steps.every((s) => s && Object.hasOwn(ROUTE_MODELS, s.owner) && ["queued", "running", "done", "failed"].includes(s.state))))
@@ -2141,6 +2150,9 @@ function routeContext(ws, lang) {
   // Never inject queue contents, worker results or shell fragments into unrelated sessions.
   const info = JSON.stringify({ included: data.included, next: job ? pendingStep(job).owner : null });
   if (!data.included.length) return "Samebrain router paused. " + info;
+  if (data.auto) return (lang === "ar"
+    ? "التشغيل التلقائي مفعّل لهذا المشروع. نفّذ samebrain route --stdin مرة واحدة لكل طلب تنفيذ منقح، وانتظر النتيجة. لا توجّه أسئلة أو مهام عامل أو أسرار. لا تفعّل رصيداً إضافياً."
+    : "Automatic runs enabled for this project. Use samebrain route --stdin once per sanitized implementation request and await its result. Never route questions, worker tasks or secrets. Do not enable paid credits.") + " " + info;
   return (lang === "ar"
     ? "توجيه Samebrain مفعّل. وزّع طلبات التنفيذ الجديدة تلقائياً مرة واحدة عبر samebrain route --stdin بنص منقّح. راقب النتيجة عبر samebrain jobs ID --wait 60 وميّز الانتظار عن الإنجاز. لا توزّع الأسئلة أو مهام العامل. إن طلب المستخدم تشغيلك كعامل على الاشتراك فقط، استخدم samebrain worker --wait 60 ثم نفّذ مرحلتك فقط وأبلغ بالنتيجة عبر samebrain finish. لا تفعّل أرصدة أو مفاتيح مدفوعة."
     : "Samebrain routing enabled. Automatically queue each new implementation request once with samebrain route --stdin using sanitized text. Check samebrain jobs ID --wait 60 and report whether work actually finished. Do not route questions or requeue worker tasks. Only when asked to act as a subscription worker, use samebrain worker --wait 60, do only the assigned stage and report via samebrain finish. Never enable credits or API billing.") + " " + info;
@@ -2228,22 +2240,33 @@ function cmdRouter(cmd, flags, pos) {
     return routeChange(file, (data) => {
       const previous = data.jobs.find((j) => j.request === request && pendingStep(j));
       if (previous) return { ...jobView(previous, data.included), duplicate: true };
+      if ((flags.run || data.auto === true) && currentJob(data)) throw new Error("finish the pending job first");
       const job = { id: crypto.randomUUID(), request, steps: routePlan(request) };
+      if (flags.check !== undefined) {
+        job.check = routeText(flags.check, 500);
+        if (!job.steps.some(s=>s.stage==="verification")) throw new UsageError("include verification in the request for --check");
+      }
       data.jobs.push(job);
       return jobView(job, data.included);
     });
   }
   if (cmd === "router") {
-    if (!pos.length && flags.included === undefined) {
+    if (!pos.length && flags.included === undefined && !flags.auto) {
       const data = routeRead(file);
-      return { included: data.included, next: currentJob(data)?.id || null, billing: "existing sessions only" };
+      return { included: data.included, auto:data.auto === true, next: currentJob(data)?.id || null, billing: data.auto ? "native subscription CLI" : "existing sessions only" };
     }
-    if (pos.length === 1 && pos[0] === "off" && !flags.included)
-      return routeChange(file, (data) => ({ included: data.included = [] }));
+    if (pos.length === 1 && pos[0] === "off" && !flags.included && !flags.auto)
+      return routeChange(file, (data) => {
+        data.included = []; data.auto = false;
+        return { included: [], auto: false };
+      });
     const list = (flags.included || "").split(",");
     if (pos.length !== 1 || pos[0] !== "on" || !list.every((k) => Object.hasOwn(ROUTE_MODELS, k)))
       throw new UsageError("router on --included <comma-separated models confirmed included with extra usage off> | router off");
-    return routeChange(file, (data) => ({ included: data.included = [...new Set(list)] }));
+    return routeChange(file, (data) => {
+      data.included = [...new Set(list)]; data.auto = !!flags.auto;
+      return { included: data.included, auto: data.auto };
+    });
   }
   if (cmd === "worker" && !pos.length) return routeTake(file, ws, flags.wait ?? "0");
   if (cmd === "jobs" && !flags.stopped && pos.length <= 1) {
@@ -2274,7 +2297,7 @@ function cmdRouter(cmd, flags, pos) {
         return { removed: job.id };
       }
       if (!step || step.state === "queued") throw new Error("no failed or interrupted step");
-      step.state = "queued"; delete step.session; delete step.result;
+    step.state = "queued"; delete step.session; delete step.result; delete step.receipt;
       return jobView(job, data.included);
     });
   }
@@ -2292,18 +2315,20 @@ function cmdRouter(cmd, flags, pos) {
   throw new UsageError("invalid router arguments");
 }
 
-// Opt-in, single-job trial. Keep the persistent allowlist and live worker identities
+// Execute one job. Keep the persistent allowlist and live worker identities
 // untouched. Each stage is claimed under the same lock as a manual worker.
-async function runTrial(id, check, perform) {
+async function runJob(id, check, perform, options = {}) {
   const ws = commandProject(process.cwd());
-  if (!ws) throw new Error("run inside a dedicated trial directory");
+  if (!ws) throw new Error("run inside a project directory");
   const file = routePath(ws);
   const original = currentJob(routeRead(file));
   if (!original || original.id !== id) throw new Error("expected the current job ID");
   const plan = routePlan(original.request);
   const validate = (data, index) => {
+    if (options.auto && (data.auto !== true || !plan.slice(index).every(s=>data.included.includes(s.owner))))
+      throw new Error("automatic routing disabled or model excluded");
     const j = currentJob(data);
-    if (j?.id !== id || j.request !== original.request || j.steps.length !== plan.length ||
+    if (j?.id !== id || j.request !== original.request || j.check !== original.check || j.steps.length !== plan.length ||
         pendingStep(j) !== j.steps[index] || j.steps[index].state !== "queued" ||
         !plan.every((s, i) => ["step","owner","model","stage","effort","tool"].every(k => s[k] === j.steps[i][k])))
       throw new Error("job changed or is not queued");
@@ -2311,26 +2336,30 @@ async function runTrial(id, check, perform) {
   };
   const start = original.steps.indexOf(pendingStep(original));
   validate(routeRead(file), start);
-  await check(original.request, plan.slice(start));
+  await check(routeText(original.request,8000), plan.slice(start));
   for (let i = start; i < plan.length; i++) {
     const step = plan[i], key = crypto.randomUUID();
     subscriptionLogin(step.owner);
     const previous = routeChange(file, data => {
       const j = validate(data, i);
-      Object.assign(j.steps[i], { state: "running", session: key });
+      Object.assign(j.steps[i], { state: "running", session: key, startedAt:new Date().toISOString() });
       return j.steps.slice(0, i).map(s => s.result);
     });
-    const finish = (state, result) => routeChange(file, data => {
+    const finish = (state, result, receipt) => routeChange(file, data => {
       const j = currentJob(data), s = j && pendingStep(j);
       if (j?.id !== id || s?.session !== key || s.state !== "running") throw new Error("claim lost");
       delete s.session;
-      Object.assign(s, { state, result });
+      Object.assign(s, { state, result, receipt, finishedAt:new Date().toISOString() });
       return jobView(j, data.included);
     });
-    let result;
-    try { result = routeText(await perform(step, original.request, previous), 4000); }
-    catch (err) { finish("failed", "Trial stopped. Inspect local output before retrying."); throw err; }
-    const view = finish("done", result);
+    let result, receipt;
+    try {
+      const out = await perform(step, original.request, previous);
+      if (typeof out === "object") receipt = out.receipt;
+      result = routeText(typeof out === "string" ? out : out.result, 4000);
+    }
+    catch (err) { finish("failed", "Run stopped. Inspect local output before retrying."); throw err; }
+    const view = finish("done", result, receipt);
     if (view.state === "done") return view;
   }
 }
@@ -2338,7 +2367,8 @@ async function runTrial(id, check, perform) {
 // ───────────────────────────── CLI ─────────────────────────────
 const V = "value", B = "boolean";
 const FLAGS = {
-  trial: { "included-only": B, "tap-stdin": B }, router: { included: V }, route: { "dry-run": B, stdin: B }, worker: { wait: V },
+  run: { "included-only": B, stdin:B, check:V, job:V },
+  trial: { "included-only": B, "tap-stdin": B }, router: { included: V, auto:B }, route: { "dry-run": B, stdin: B }, worker: { wait: V },
   finish: { failed: B, stdin: B }, jobs: { stopped: B, wait: V },
   install: { lang: V, tools: V, node: V, mcp: B, "no-mcp": B, cloud: B, "no-cloud": B, skills: B, "no-skills": B, "no-hooks": B, "no-open": B, yes: B },
   uninstall: { yes: B }, init: { git: V }, doctor: { cwd: V }, status: {}, where: { cwd: V }, recall: {}, version: {},
@@ -2378,7 +2408,9 @@ function parseArgs(argv, spec) {
 /** --x / --no-x (also =true / =false): true, false, or undefined when neither was given. */
 const toggle = (flags, k) => (flags["no-" + k] !== undefined ? !flags["no-" + k] : flags[k]);
 const USAGE = `samebrain ${VERSION} — one memory for Cursor, Claude Code and Codex
-  samebrain router [on --included opus,astra,fable | off]    only after verifying included use and paid extras off
+  samebrain run --included-only [--check COMMAND] <text or --stdin>  start native workers for one request
+  samebrain run --included-only --job ID                      resume a queued job
+  samebrain router [on --included opus,astra,fable [--auto] | off]    only after verifying included use and paid extras off
   samebrain trial <id> --included-only [--tap-stdin]       isolated queue demo, requires provider extras off
   samebrain route [--dry-run] <text or --stdin>             plan locally or enqueue for existing sessions
   samebrain worker [--wait 0..300] | finish <id> <step> [--failed] <text or --stdin>
@@ -2404,14 +2436,30 @@ async function main() {
     if (!Object.prototype.hasOwnProperty.call(FLAGS, cmd)) throw new UsageError(`unknown command '${cmd}'`);
     const { flags, pos } = parseArgs(rest, FLAGS[cmd]);
     if (flags.help) return console.log(USAGE);
-    if (["router", "route", "worker", "finish", "jobs"].includes(cmd)) console.log(JSON.stringify(cmdRouter(cmd, flags, pos), null, 2));
+    if (cmd === "run" || cmd === "route") {
+      if (cmd === "run" && (!flags["included-only"] || (flags.job !== undefined && (!flags.job || flags.stdin || pos.length || flags.check !== undefined))))
+        throw new UsageError("run --included-only <request or --stdin or --job ID>");
+      const job = flags.job ? {id:flags.job} : cmdRouter("route", {...flags, run:cmd==="run"}, pos);
+      if (job.preview || job.duplicate) return console.log(JSON.stringify(job,null,2));
+      const data = routeRead(routePath(commandProject(process.cwd())));
+      if (cmd === "route" && data.auto !== true) return console.log(JSON.stringify(job,null,2));
+      const target = currentJob(data);
+      if (!target || target.id !== job.id) throw new Error("expected the current queued job");
+      if (!fs.existsSync(path.join(__dirname,"subscription-run.js"))) throw new Error("use the full Samebrain checkout for automatic runs");
+      const checkCommand = target.check === undefined ? undefined : routeText(target.check,500);
+      const driver = require("./subscription-run").driver({findClaudeBin,codexPrograms,subscriptionLogin,checkCommand});
+      console.error("Samebrain job "+job.id);
+      const result = await runJob(job.id, driver.check, driver.perform, {auto:cmd==="route"});
+      console.log(JSON.stringify(result,null,2));
+    }
+    else if (["router", "worker", "finish", "jobs"].includes(cmd)) console.log(JSON.stringify(cmdRouter(cmd, flags, pos), null, 2));
     else if (cmd === "trial") {
       if (pos.length !== 1 || !flags["included-only"]) throw new UsageError("confirm provider extras are off with trial ID --included-only");
       if (!fs.existsSync(path.join(__dirname, "subscription-trial.js")))
         throw new Error("trial requires the full Samebrain checkout, use node <checkout>/bin/samebrain.js");
       const trial = require("./subscription-trial");
       const driver = trial.driver({ findClaudeBin, codexPrograms, subscriptionLogin, tap: flags["tap-stdin"] ? fs.readFileSync(0, "utf8") : undefined });
-      const result = await runTrial(pos[0], driver.check, driver.perform);
+      const result = await runJob(pos[0], driver.check, driver.perform);
       console.log(JSON.stringify(result, null, 2));
     }
     else if (cmd === "install") cmdInstall(flags);
@@ -2431,4 +2479,4 @@ async function main() {
   }
 }
 if (require.main === module) main();
-module.exports = { runTrial, parseToml, tomlEditServers, tTable, ADAPTERS, syncScope, hash, stable, parseSessions, parseQueue, parseClaudeList, routePlan, projectRoot, storeFor, protocol, backup, VERSION };
+module.exports = { runJob, runTrial:runJob, parseToml, tomlEditServers, tTable, ADAPTERS, syncScope, hash, stable, parseSessions, parseQueue, parseClaudeList, routePlan, projectRoot, storeFor, protocol, backup, VERSION };

@@ -2,31 +2,10 @@
 // A narrowly scoped demo, not a general unattended agent. No shell interpolation,
 // project-wide read access for Claude, automatic retry, paid fallback or deployment.
 const fs = require("node:fs");
-const { spawnSync } = require("node:child_process");
+const { childEnv, call:invoke, checkLimits, claudeOutput } = require("./subscription-runtime");
 const { limits } = require("./trial-quota");
 const outputs = { analysis: "analysis.txt", implementation: "summary.cjs", frontend: "index.html", verification: "verification.txt" };
 
-function checkLimits(q) {
-  if (q.id !== "codex" || !["plus","pro","prolite"].includes(q.plan) ||
-      q.hasCredits !== false || q.unlimited !== false || q.limited !== false ||
-      ![q.session, ...(q.weekly === undefined ? [] : [q.weekly])].every(n => Number.isFinite(n) && n >= 0 && n <= 85))
-    throw new Error("Codex plan, credits or remaining quota cannot be confirmed for this trial");
-}
-function invoke(command, args, input) {
-  const r = spawnSync(command, args, { input, windowsHide: true, timeout: 240000, encoding: "utf8", maxBuffer: 4e6 });
-  if (r.status !== 0) {
-    const reason = (r.stderr + r.stdout).match(/rate limit|usage limit|usage credits|not logged in|authentication|model is not supported|model not found|unknown option|unexpected argument|sandbox setup|quota exceeded|permission denied|trust directory|not inside a trusted directory/i);
-    throw new Error("CLI did not complete: " + (r.error?.code || reason?.[0] || r.status));
-  }
-  return r.stdout;
-}
-function claudeOutput(raw, model) {
-  const r = JSON.parse(raw);
-  if (r.is_error || r.subtype !== "success" || typeof r.result !== "string" ||
-      !Object.keys(r.modelUsage || {}).some(k => k === model || k === model + "[1m]"))
-    throw new Error("Claude model or successful response unconfirmed");
-  return r.result;
-}
 function codexOutput(raw, verify) {
   const events = raw.trim().split(/\r?\n/).map(line => JSON.parse(line));
   const items = events.filter(e => e.type === "item.completed").map(e => e.item);
@@ -79,7 +58,7 @@ function driver({ findClaudeBin, codexPrograms, subscriptionLogin, tap }) {
       const prog = codexPrograms().next().value;
       if (prog?.length !== 1) throw new Error("Native Codex CLI required");
       codex = prog[0];
-      checkLimits(await limits(codex));
+      checkLimits(await limits(codex,childEnv()));
     }
   }
   async function perform(s, request, previous) {
@@ -100,7 +79,7 @@ function driver({ findClaudeBin, codexPrograms, subscriptionLogin, tap }) {
         "--output-format","json","--model",s.model,"--effort",s.effort], prompt);
       answer = claudeOutput(raw, s.model);
     } else {
-      checkLimits(await limits(codex));
+      checkLimits(await limits(codex,childEnv()));
       const raw = invoke(codex, ["--ask-for-approval","never","exec","--ignore-user-config","--ephemeral","--skip-git-repo-check","--json",
         ...(process.platform === "win32" ? ["-c",'windows.sandbox="elevated"'] : []),
         "--sandbox","read-only","--model",s.model,"-c",'model_reasoning_effort="high"',"-c",'forced_login_method="chatgpt"',

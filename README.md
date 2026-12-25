@@ -49,7 +49,57 @@ samebrain route --dry-run "حلّل المشروع، طوّر API للفواتي
 
 The local Arabic/English keyword rules map analysis and review to Fable 5.2, implementation and general work to Opus 5.6, and UI and terminal tasks to GPT-6.3 Astra. Every worker receives the original request, its assigned scope and previous results. Preview ambiguous wording, especially negations. A route is a suggestion, not permission to go beyond the request.
 
-### Single-job subscription trial (checkout only)
+### Automatic runs in a trusted workspace
+
+Use the full checkout or a local installation from it. Start in the directory that
+the models may read and change. Keep secrets and unrelated files outside it.
+The router selects stages from the request. There is no required input filename,
+output format, framework or task fixture. A writing task may use only Opus.
+A combined task can use all three models in sequence.
+
+Before opting in, confirm your provider accounts have included usage for the
+selected models and turn off paid usage credits and overages. CLI login alone
+does not establish this. Claude Code in print mode can spend enabled credits
+without displaying a prompt. Samebrain cannot change those account settings.
+It rejects API overrides, requires native subscription logins, checks for Max
+or Ultra for Fable, and stops on missing Codex quota data, available credits or
+more than 85% usage in a reported window. The percentage is a local margin.
+
+For one request, run a command like the following. Use `--stdin` for longer
+requests. The optional `--check` requires the named command to succeed in
+the verification stage. It is not executed by the host.
+
+```sh
+samebrain run --included-only --check "node --test" "Analyze the requirements, implement a booking function with tests, design an Arabic UI and run tests"
+samebrain run --included-only "Review the project architecture and list the dependencies"
+```
+
+To have every future `route` request in this checkout launch its workers,
+enable automatic mode explicitly. Only enable it where all three models are
+covered. Each invocation processes its own job and exits. No daemon or global
+prompt interception is installed. `--dry-run` always stays offline.
+
+```sh
+samebrain router on --included fable,opus,astra --auto
+samebrain route "حلّل المتطلبات وطوّر دالة لإدارة المخزون وصمّم واجهة وشغّل الاختبارات"
+samebrain router off
+```
+
+Claude runs with restricted project file tools. Codex runs with workspace write
+access for interface tasks and read-only access for verification. Windows
+launches a standalone sandbox with a Node probe before starting any model.
+The runner does not disable isolation or approve external operations. Tasks
+requiring network services, elevated access, installation, deployment or
+additional connectors may need a separate workflow. Tests that must write
+inside the repository can be blocked by the read-only verification sandbox.
+
+Use `samebrain jobs ID` to inspect timestamps, reports and command receipts.
+For a failed stage inspect the workspace, run `samebrain jobs retry ID`, then
+`samebrain run --included-only --job ID` to continue. A preflight failure leaves
+the job queued. There is no automatic retry. Disabling automatic mode stops
+new automatic claims and does not kill an in-flight command.
+
+### Single-job subscription trial (original demo)
 
 The explicit `trial` command starts real CLI turns for the synthetic tasks.json demo.
 Use a dedicated folder with public sample data and the checkout's `bin/samebrain.js`.
@@ -75,14 +125,14 @@ allowance and absence of credits before each Codex launch. Stop if unsure.
    Pass only freshly generated output from trusted local tests. This records a review
    of host-run tests, and does not claim Codex executed them.
 
-### Billing boundary for ordinary route and worker commands
+### Manual sessions (default when automatic mode is off)
 
-- The router never sends inference requests, launches new model sessions, uses an API key or purchases credits. It assigns work to **existing** Claude Code and Codex sessions on the same machine. Only login status is probed at handoff.
+- In manual mode, `route` queues work for existing Claude Code and Codex sessions on the same machine. Only login status is probed at handoff.
 - Normal turns in those sessions consume their own allowance. Login status cannot verify remaining quota, model entitlement, the active reasoning level, paid credits or overage settings. **Leave routing off unless each enabled model is included and paid usage is disabled at the provider.** Do not enable Fable if it says “Requires usage credits”. Recheck when billing settings change. The allowlist is your confirmation, not a provider spending cap.
 - An absent, unrecognized or excluded model leaves its work pending. There is no fallback, no automatic retry and no background `claude -p` or `codex exec`. No model is contacted to classify a prompt.
 - See [Claude Code model billing](https://code.claude.com/docs/en/model-config) and [Codex plan usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan).
 
-### Local workflow
+### Manual worker workflow
 
 1. In a trusted project, run `samebrain router on --included opus,astra,fable` once **only for confirmed models**. Omit any uncertain model, e.g. `samebrain router on --included opus,astra`. Use `samebrain router` to inspect the selection and `samebrain router off` to pause new claims. The allowlist is specific to this checkout.
 2. Start a fresh coordinator session in Cursor, Claude Code or Codex. The session-start guidance asks it to queue new implementation requests once. You can also enqueue directly via `samebrain route "…"` or `samebrain route --stdin`. Save the returned job ID. This is cooperative routing, not interception of arbitrary app messages.
