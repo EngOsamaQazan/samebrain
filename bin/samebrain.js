@@ -2051,9 +2051,9 @@ const ROUTE_MODELS = {
 const ROUTE_STAGES = [
   ["analysis", "fable", /\b(?:analy[sz]e|analysis|architect(?:ure)?|audit|review|trace|dependencies|understand|investigate|codebase)\b|حلل|تحليل|افهم|تتبع|معماري|راجع|مراجع[هة]|دقق|تدقيق|اعتمادي|استكشف/,
     "Inspect the existing code and dependencies. Return findings and constraints without editing."],
-  ["implementation", "opus", /\b(?:back[ -]?end|api|database|db|sql|postgres(?:ql)?|prisma|schema|migration[s]?|server|refactor\w*|accounting|ledger|kernel|firmware|blender|modeling|modelling|node(?:\.js)?)\b|باك[ -]?اند|خلفي[هة]|قواعد البيانات|قاعد[هة] البيانات|الخادم|محاسب|القيود|الارصد|كيرنل|الروم|مجسم|نمذج|هيكل[هة]|استعلام/,
+  ["implementation", "opus", /\b(?:back[ -]?end|functions?|business logic|api|database|db|sql|postgres(?:ql)?|prisma|schema|migration[s]?|server|refactor\w*|accounting|ledger|kernel|firmware|blender|modeling|modelling|node(?:\.js)?)\b|باك[ -]?اند|دال[هة]|دوال|منطق حساب|خلفي[هة]|قواعد البيانات|قاعد[هة] البيانات|الخادم|محاسب|القيود|الارصد|كيرنل|الروم|مجسم|نمذج|هيكل[هة]|استعلام/,
     "Implement the requested core changes, data layer or modeling work. Leave assigned UI and verification to their owners."],
-  ["frontend", "astra", /\b(?:front[ -]?end|ui|ux|css|html|react|vue|tailwind|dashboard|landing page|web design|website|animation|video)\b|واجه|فرونت|شاش[هة]|تصميم موقع|لوح[هة] التحكم|تحريك|فيديو/,
+  ["frontend", "astra", /\b(?:front[ -]?end|ui|ux|css|html|react|vue|tailwind|dashboard|landing page|reports? page|web design|website|animation|video)\b|واجه|فرونت|صفح[هة]|صفحات|شاش[هة]|تصميم موقع|لوح[هة] التحكم|تحريك|فيديو/,
     "Handle the requested interface, design or animation work within the existing project conventions."],
   ["verification", "astra", /\b(?:terminal|cli|shell|bash|tests?|testing|verify|verification|lint|build command|docker|ci\/cd|run commands?)\b|ت[ي]?رمنال|تيرمينال|طرفي[هة]|اوامر|اختب[را]|تستات|تحقق|دوكر/,
     "Run only the requested local commands or verification. Report commands, outcomes and failures. No deployment."],

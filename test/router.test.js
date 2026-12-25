@@ -52,6 +52,17 @@ test("Arabic and English route by stage, preserve read-only reviews and target H
     ["صمّم واجهة عربية", "astra"], ["استخدم التيرمنال", "astra"], ["Refactor Prisma", "opus"], ["Fix this typo", "opus"]])
     assert.deepEqual(routePlan(text).map((s) => s.owner), [model]);
 });
+test("mixed implementation and UI requests keep both owners without turning a review into edits", () => {
+  const stages = (q) => routePlan(q).map((s) => s.stage);
+  for (const q of [
+    "راجعلي المشروع ونفّذ دالة تلخيص المهام وصمم واجهة وشغل الاختبارات",
+    "افهم المشروع واعمللي منطق حساب الأقساط وصفحة تقارير وجربها على التيرمنال",
+    "Review dependencies, implement a function, design a reports page and run tests",
+  ]) assert.deepEqual(stages(q), ["analysis", "implementation", "frontend", "verification"]);
+  assert.deepEqual(stages("راجع دالة تلخيص المهام وصفحة التقارير فقط"), ["analysis"]);
+  assert.deepEqual(stages("نفذ واجهة عربية"), ["frontend"]);
+  assert.deepEqual(stages("صمم صفحة تسجيل الدخول"), ["frontend"]);
+});
 test("preview and queue are offline, deduplicate pending work, never run user text or inject it at startup", (t) => {
   const f = fixture(t), text = 'design UI $(touch Surprise) "quoted"';
   assert.ok(f.ok(["route", "--dry-run", "--stdin"], {}, text).preview);
