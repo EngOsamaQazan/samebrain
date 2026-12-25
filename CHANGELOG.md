@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.0.0
+
+- Local Arabic and English task routing for existing Claude Code and Codex sessions. Review, core work, UI and verification have separate owners, with ordered handoff and explicit failure recovery.
+- Project-level opt-in, session-bound claims and subscription login checks. No inference subprocess, paid fallback or automatic retry. Login status does not establish credit eligibility.
+- Separate private queue per checkout. The existing active task, sessions, memory and MCP settings are unchanged.
+
 ## 3.2.1
 
 - Backups stay safe when the computer's local time goes back (another time zone, the end of daylight saving, a corrected clock). Before, with more than 20 backups of a file, cleanup could then delete the original, or the backup it had just made.

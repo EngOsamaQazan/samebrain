@@ -36,6 +36,37 @@ Just talk to your agent. These work in every tool you connected:
 
 If you close a session without saying anything, its last reply is still there for the next one.
 
+## 4.0 preview · route work to subscription sessions
+
+Run `node bin/samebrain.js` in this checkout in place of `samebrain` to try the preview. For the hooks, install from the checkout with `node bin/samebrain.js install --no-open`, trust the hooks in the official clients, and start fresh sessions. The main installation link above follows the released version.
+
+Preview a plan in any folder. This performs no network, login or queue operations.
+
+```sh
+samebrain route --dry-run "Analyze dependencies, implement the API, design a frontend and run tests"
+samebrain route --dry-run "حلّل المشروع، طوّر API للفواتير وصمّم واجهة ثم شغّل الاختبارات"
+```
+
+The local Arabic/English keyword rules map analysis and review to Fable 5.2, implementation and general work to Opus 5.6, and UI and terminal tasks to GPT-6.3 Astra. Every worker receives the original request, its assigned scope and previous results. Preview ambiguous wording, especially negations. A route is a suggestion, not permission to go beyond the request.
+
+### Billing boundary
+
+- The router never sends inference requests, launches new model sessions, uses an API key or purchases credits. It assigns work to **existing** Claude Code and Codex sessions on the same machine. Only login status is probed at handoff.
+- Normal turns in those sessions consume their own allowance. Login status cannot verify remaining quota, model entitlement, the active reasoning level, paid credits or overage settings. **Leave routing off unless each enabled model is included and paid usage is disabled at the provider.** Do not enable Fable if it says “Requires usage credits”. Recheck when billing settings change. The allowlist is your confirmation, not a provider spending cap.
+- An absent, unrecognized or excluded model leaves its work pending. There is no fallback, no automatic retry and no background `claude -p` or `codex exec`. No model is contacted to classify a prompt.
+- See [Claude Code model billing](https://code.claude.com/docs/en/model-config) and [Codex plan usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan).
+
+### Local workflow
+
+1. In a trusted project, run `samebrain router on --included opus,astra,fable` once **only for confirmed models**. Omit any uncertain model, e.g. `samebrain router on --included opus,astra`. Use `samebrain router` to inspect the selection and `samebrain router off` to pause new claims. The allowlist is specific to this checkout.
+2. Start a fresh coordinator session in Cursor, Claude Code or Codex. The session-start guidance asks it to queue new implementation requests once. You can also enqueue directly via `samebrain route "…"` or `samebrain route --stdin`. Save the returned job ID. This is cooperative routing, not interception of arbitrary app messages.
+3. In this **same checkout**, open your usual signed-in native workers with High effort selected. Their SessionStart hooks must report `claude-fable-5-2`, `claude-opus-5-6` or `gpt-6.3-astra`. Start a fresh session after switching models. Ask each worker to **“Run samebrain worker --wait 60, handle only your assignment, report the result with samebrain finish, then check for another ready step of this job. Stop if idle or quota is uncertain.”** A waiting worker receives the next matching stage automatically. Workers do not wake up after their wait expires. Cursor can coordinate, but cannot claim a Claude or Codex identity.
+4. The claiming session reports `samebrain finish JOB_ID STEP --stdin` with a concise outcome, or adds `--failed`. Use `samebrain jobs` for the queue and `samebrain jobs JOB_ID --wait 60` for a combined report after completion, failure, blocking or timeout. Check the returned state before claiming success. Completion is self-reported. Verify the work before merging.
+
+One stage runs at a time in FIFO order per checkout. A failed stage blocks the queue until `samebrain jobs retry JOB_ID` or `samebrain jobs remove JOB_ID`. For abandoned running work, stop the old worker before using either command with `--stopped`. Pausing routing does not interrupt running sessions. After a crash, remove a leftover `router.json.lock` directory only after checking that no process owns it.
+
+The private queue lives in `~/.samebrain/projects/<checkout-id>/router.json` apart from the shared work index, including in repo mode. No prompts are injected at session start. Use `--stdin` to avoid shell history, keep secrets out of tasks and results, and remove finished jobs when no longer needed. Local sessions and files are trusted. This is a coordination mechanism, not a sandbox.
+
 ## How it works
 
 ```
