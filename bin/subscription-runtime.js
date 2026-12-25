@@ -8,6 +8,7 @@ function childEnv(env = process.env) {
   for (const key of Object.keys(copy))
     if (/^(CODEX_(APP_.*|WINDOWS_REGISTERED_CORE|WINDOWS_SANDBOX_PACKAGE_FAMILY|THREAD_ID|SESSION_ID|TOOL_CALL_ID|MCP_PARENT_.*|INTERNAL_ORIGINATOR_OVERRIDE)|CLAUDE_CODE_SESSION_ID)$/i.test(key))
       delete copy[key];
+  copy.SAMEBRAIN_WORKER = "1";
   return copy;
 }
 function guard(env = process.env) {

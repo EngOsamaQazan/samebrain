@@ -36,9 +36,9 @@ Just talk to your agent. These work in every tool you connected:
 
 If you close a session without saying anything, its last reply is still there for the next one.
 
-## 4.0 preview · route work to subscription sessions
+## Route work to subscription sessions
 
-Run `node bin/samebrain.js` in this checkout in place of `samebrain` to try the preview. For the hooks, install from the checkout with `node bin/samebrain.js install --no-open`, trust the hooks in the official clients, and start fresh sessions. The main installation link above follows the released version.
+Use `node "$HOME/.samebrain/bin/samebrain.js"` in place of `samebrain` if it is not on PATH. For the hooks, install from the checkout with `node bin/samebrain.js install --no-open`, trust the hooks in the official clients, and start fresh sessions.
 
 Preview a plan in any folder. This performs no network, login or queue operations.
 
@@ -84,6 +84,29 @@ samebrain router on --included fable,opus,astra --auto
 samebrain route "حلّل المتطلبات وطوّر دالة لإدارة المخزون وصمّم واجهة وشغّل الاختبارات"
 samebrain router off
 ```
+
+### Device defaults for existing and future projects
+
+After checking the subscription settings above, use the following commands
+to select a device default and inspect its effective value inside a project.
+
+```sh
+samebrain router --global on --auto --included fable,opus,astra
+samebrain router --global
+samebrain router
+```
+
+Start a fresh Codex, Claude Code or Cursor agent session. The session hook and
+managed instructions ask the coordinating agent to submit each sanitized work
+request once with `route --stdin`. The clients retain control of tool approvals.
+This does not intercept raw messages. Questions, router administration, worker
+prompts and requests excluded from delegation stay with the original agent.
+The initiating client still uses its own plan. Check its extra usage settings too.
+
+Use `router off` for a project exception, `router inherit` to remove that exception,
+or `router --global off` to pause every inheriting project. Explicit project
+settings take priority. Existing queues pick up default changes at the next
+claim. No project files or running stages are changed by the global switch.
 
 Claude runs with restricted project file tools. Codex runs with workspace write
 access for interface tasks and read-only access for verification. Windows

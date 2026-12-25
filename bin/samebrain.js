@@ -1322,7 +1322,26 @@ function globalBlock(lang) {
   const intro = lang === "ar"
     ? "`<ops>` و `<memory>` مسارا مخزن المشروع الحالي، ويظهران في بداية كل جلسة وفي `samebrain where`."
     : "`<ops>` and `<memory>` are the current project's store paths, shown at session start and by `samebrain where`.";
-  return `${MARK_BEGIN} (managed by samebrain install) -->\n${protocol(lang, "<ops>", "<memory>", intro)}\n${MARK_END}`;
+  return `${MARK_BEGIN} (managed by samebrain install) -->\n${protocol(lang, "<ops>", "<memory>", intro)}\n\n${coordinatorRule(lang)}\n${MARK_END}`;
+}
+function coordinatorRule(lang) {
+  return lang === "ar"
+    ? `**توزيع العمل في Samebrain** عند كل طلب تنفيذ مباشر من المستخدم، إذا أكّد سياق بدء الجلسة تفعيل التوزيع التلقائي أو أعاد \`${CMD} router\` القيمة auto=true، مرّر طلباً منقحاً مرة واحدة عبر الإدخال القياسي إلى \`${CMD} route --stdin\` من مجلد المشروع وانتظر النتيجة قبل أي تعديل. أبقِ القيود وأزل الأسرار والبيانات الخاصة. تحقّق من حالة المهمة قبل إعلان النجاح. إذا توقفت افحص \`${CMD} jobs\` ولا تكررها أو تتحول إلى دفع إضافي. استثنِ الأسئلة وأوامر إدارة Samebrain ومراحل العمال والطلبات التي يمنع المستخدم تفويضها. لا تتجاوز صلاحيات المستخدم أو الأداة.`
+    : `**Samebrain routing** For each direct user work request, if session startup confirms automatic routing is active or \`${CMD} router\` reports auto=true, send a sanitized task once on standard input to \`${CMD} route --stdin\` in the project and wait before editing. Preserve constraints and omit secrets and private data. Check job status before claiming success. If blocked, inspect \`${CMD} jobs\` instead of resubmitting or switching billing. Exclude questions, Samebrain administration, worker stages and requests the user excludes from delegation. Preserve all tool and user permission limits.`;
+}
+// A fallback for Cursor clients that don't attach sessionStart context.
+// Never overwrite a user's rule or remove a modified copy.
+function cursorRoutingRule(lang, remove = false) {
+  const file = path.join(CURSOR_DIR, "rules", "samebrain-routing.mdc");
+  const render = l => "---\ndescription: Samebrain project routing\nalwaysApply: true\n---\n\n" +
+    coordinatorRule(l) + "\n";
+  if (exists(file)) {
+    if (!fs.lstatSync(file).isFile() || !["ar","en"].some(l => render(l) === readText(file).replace(/\r\n/g, "\n")))
+      return {skipped:"existing custom rule preserved"};
+    if (remove) { fs.unlinkSync(file); return true; }
+    if (readText(file) === render(lang)) return false;
+  }
+  if (!remove) writeFile(file, render(lang));
 }
 /** The managed AGENTS.md section. It may be committed, so it keeps the language it already has, whatever this machine uses. */
 function agentsBlock(ws, fallback) {
@@ -1386,6 +1405,9 @@ function skillMd() {
     "| Command | Purpose |", "|---|---|",
     "| `where` | this project's store paths (tasks, session log, memory) |",
     "| `context` | what was injected at session start |",
+    "| `router` / `router --global` | effective routing in this project or device defaults |",
+    "| `route --stdin` / `jobs ID` | submit a sanitized implementation request once and inspect results |",
+    "| `router off` / `router inherit` | pause this project or restore device defaults |",
     "| `status` | every project: active task and last session |",
     "| `recall [words]` | search memory, session logs and captured replies of every project |",
     "| `log --tool <cursor\\|claude\\|codex> --title \"…\" --done \"…\" --next \"…\" [--task T-XXX]` | append a session entry |",
@@ -1418,11 +1440,12 @@ function buildContext(tool, cwd, sid, syncLines) {
   const st = storeFor(ws);
   const secs = []; // [priority, text]
   const where = st.mode === "repo" ? `docs/ops · docs/ai-memory (${T.inRepo})` : `${rel(st.ops)} · ${rel(st.mem)}`;
-  secs.push([0, `# samebrain | ${path.basename(ws)}\n${tool ? `${T.live} ${TOOL_LABEL[tool] || tool}.\n` : ""}${T.store}: ${where}\n${T.note}`]);
+  secs.push([0, `# samebrain | ${path.basename(ws)}\n${tool ? `${T.live} ${TOOL_LABEL[tool] || tool}.\n` : ""}${T.store}: ${where}`]);
   try {
     const routing = routeContext(ws, lang);
     if (routing) secs.push([0, routing]);
   } catch { secs.push([0, "Router unavailable. Check samebrain router before starting work."]); }
+  secs.push([0, T.note]);
   // Cursor has no global instruction file: give it the protocol here (repo mode already has it in AGENTS.md).
   // `samebrain context` without --tool is also Cursor's fallback when nothing was injected.
   if ((tool === "cursor" || !tool) && st.mode === "global") secs.push([1, protocol(lang, rel(st.ops), rel(st.mem))]);
@@ -1744,6 +1767,7 @@ function askCodexTrust(open) {
 /** Takes samebrain out of the tools' own files, step by step: do(label, action). */
 function detachTools(tools, step) {
   for (const t of tools) step(`${TOOL_LABEL[t]} hooks removed`, () => setHooks(t, null, true));
+  if (tools.includes("cursor")) step("Cursor routing rule removed", () => cursorRoutingRule(null, true));
   if (tools.includes("claude")) step("Claude Code write access removed", () => claudeAccess(true));
   if (tools.includes("codex")) step("Codex writable root removed", () => codexAccess(true));
   if (tools.includes("claude")) step("~/.claude/CLAUDE.md section removed", () => removeBlock(path.join(CLAUDE_DIR, "CLAUDE.md")));
@@ -1794,6 +1818,7 @@ function cmdInstall(flags) {
   if (on("codex")) step("Codex: may write to the shared memory", () => codexAccess(false));
   if (on("claude")) step(`Claude Code: protocol in ${tilde(path.join(CLAUDE_DIR, "CLAUDE.md"))}`, () => upsertBlock(path.join(CLAUDE_DIR, "CLAUDE.md"), globalBlock(lang)));
   if (on("codex")) step(`Codex: protocol in ${tilde(path.join(CODEX_DIR, "AGENTS.md"))}`, () => upsertBlock(path.join(CODEX_DIR, "AGENTS.md"), globalBlock(lang)));
+  if (on("cursor") && exists(path.join(__dirname,"subscription-run.js"))) step("Cursor: routing rule", () => cursorRoutingRule(lang));
   for (const g of unlinkSkillsInto(LEGACY_HUB)) say(`− old skill link ${g}`);
   const linked = linkSkills();
   if (linked.length) say(`✓ linked ${linked.length} skill(s) between the tools`);
@@ -2095,16 +2120,26 @@ function routeText(input, max) {
 function routePath(ws) {
   return path.join(HUB, "projects", projectId(ws), "router.json");
 }
+const ROUTER_DEFAULTS = path.join(HUB, "state", "router-defaults.json");
+// Inherited policies are resolved on every claim. Persist only the jobs and
+// inheritance marker locally so a global pause also affects existing queues.
 function routeRead(file) {
   let data;
   try {
     if (!fs.lstatSync(file).isFile()) throw new Error();
     data = JSON.parse(readText(file));
   } catch (e) {
-    if (e.code === "ENOENT") return { version: 1, included: [], jobs: [] };
-    throw new Error("router state unreadable, refusing to overwrite");
+    if (e.code !== "ENOENT") throw new Error("router state unreadable, refusing to overwrite");
+    data = { version: 1, included: [], jobs: [], inherit: file !== ROUTER_DEFAULTS };
+  }
+  if (data?.inherit === true && file !== ROUTER_DEFAULTS) {
+    const defaults = routeRead(ROUTER_DEFAULTS);
+    data.included = defaults.included;
+    data.auto = defaults.auto === true;
   }
   if (data?.version !== 1 || (data.auto !== undefined && typeof data.auto !== "boolean") ||
+      (data.inherit !== undefined && typeof data.inherit !== "boolean") ||
+      (file === ROUTER_DEFAULTS && data.inherit) ||
       !Array.isArray(data.included) || !Array.isArray(data.jobs) ||
       !data.included.every((k) => Object.hasOwn(ROUTE_MODELS, k)) ||
       !data.jobs.every((j) => j && typeof j.request === "string" && Array.isArray(j.steps) && j.steps.length &&
@@ -2126,7 +2161,8 @@ function routeChange(file, update) {
   try {
     const data = routeRead(file), result = update(data);
     if (result !== null) {
-      fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+      const saved = data.inherit ? { version:1, inherit:true, included:[], jobs:data.jobs } : data;
+      fs.writeFileSync(tmp, JSON.stringify(saved, null, 2) + "\n", { flag: "wx", mode: 0o600 });
       fs.renameSync(tmp, file);
     }
     return result;
@@ -2144,15 +2180,13 @@ function jobView(job, included) {
 }
 function routeContext(ws, lang) {
   const file = routePath(ws);
-  if (!exists(file)) return "";
+  if (process.env.SAMEBRAIN_WORKER || (!exists(file) && !exists(ROUTER_DEFAULTS))) return "";
   const data = routeRead(file), job = currentJob(data);
   if (!data.included.length && !job) return "";
   // Never inject queue contents, worker results or shell fragments into unrelated sessions.
   const info = JSON.stringify({ included: data.included, next: job ? pendingStep(job).owner : null });
   if (!data.included.length) return "Samebrain router paused. " + info;
-  if (data.auto) return (lang === "ar"
-    ? "التشغيل التلقائي مفعّل لهذا المشروع. نفّذ samebrain route --stdin مرة واحدة لكل طلب تنفيذ منقح، وانتظر النتيجة. لا توجّه أسئلة أو مهام عامل أو أسرار. لا تفعّل رصيداً إضافياً."
-    : "Automatic runs enabled for this project. Use samebrain route --stdin once per sanitized implementation request and await its result. Never route questions, worker tasks or secrets. Do not enable paid credits.") + " " + info;
+  if (data.auto) return "SAMEBRAIN_AUTO " + (lang === "ar" ? "التوزيع التلقائي مفعّل" : "Automatic routing active") + " " + info + "\n" + coordinatorRule(lang);
   return (lang === "ar"
     ? "توجيه Samebrain مفعّل. وزّع طلبات التنفيذ الجديدة تلقائياً مرة واحدة عبر samebrain route --stdin بنص منقّح. راقب النتيجة عبر samebrain jobs ID --wait 60 وميّز الانتظار عن الإنجاز. لا توزّع الأسئلة أو مهام العامل. إن طلب المستخدم تشغيلك كعامل على الاشتراك فقط، استخدم samebrain worker --wait 60 ثم نفّذ مرحلتك فقط وأبلغ بالنتيجة عبر samebrain finish. لا تفعّل أرصدة أو مفاتيح مدفوعة."
     : "Samebrain routing enabled. Automatically queue each new implementation request once with samebrain route --stdin using sanitized text. Check samebrain jobs ID --wait 60 and report whether work actually finished. Do not route questions or requeue worker tasks. Only when asked to act as a subscription worker, use samebrain worker --wait 60, do only the assigned stage and report via samebrain finish. Never enable credits or API billing.") + " " + info;
@@ -2233,8 +2267,8 @@ function cmdRouter(cmd, flags, pos) {
   }
   if (cmd === "route" && flags["dry-run"]) return { preview: true, steps: routePlan(textArg(pos, 8000)) };
   const ws = commandProject(process.cwd());
-  if (!ws) throw new UsageError("run in a project directory");
-  const file = routePath(ws);
+  if (!ws && !flags.global) throw new UsageError("run in a project directory");
+  const file = flags.global ? ROUTER_DEFAULTS : routePath(ws);
   if (cmd === "route") {
     const request = textArg(pos, 8000);
     return routeChange(file, (data) => {
@@ -2253,18 +2287,20 @@ function cmdRouter(cmd, flags, pos) {
   if (cmd === "router") {
     if (!pos.length && flags.included === undefined && !flags.auto) {
       const data = routeRead(file);
-      return { included: data.included, auto:data.auto === true, next: currentJob(data)?.id || null, billing: data.auto ? "native subscription CLI" : "existing sessions only" };
+      return { scope: flags.global ? "global" : data.inherit ? "inherited" : "project", included: data.included, auto:data.auto === true, next: currentJob(data)?.id || null, billing: data.auto ? "native subscription CLI" : "existing sessions only" };
     }
+    if (!flags.global && pos.length === 1 && pos[0] === "inherit" && !flags.included && !flags.auto)
+      return routeChange(file, data => { data.inherit = true; return {scope:"inherited"}; });
     if (pos.length === 1 && pos[0] === "off" && !flags.included && !flags.auto)
       return routeChange(file, (data) => {
-        data.included = []; data.auto = false;
+        data.inherit = false; data.included = []; data.auto = false;
         return { included: [], auto: false };
       });
     const list = (flags.included || "").split(",");
     if (pos.length !== 1 || pos[0] !== "on" || !list.every((k) => Object.hasOwn(ROUTE_MODELS, k)))
       throw new UsageError("router on --included <comma-separated models confirmed included with extra usage off> | router off");
     return routeChange(file, (data) => {
-      data.included = [...new Set(list)]; data.auto = !!flags.auto;
+      data.inherit = false; data.included = [...new Set(list)]; data.auto = !!flags.auto;
       return { included: data.included, auto: data.auto };
     });
   }
@@ -2368,7 +2404,7 @@ async function runJob(id, check, perform, options = {}) {
 const V = "value", B = "boolean";
 const FLAGS = {
   run: { "included-only": B, stdin:B, check:V, job:V },
-  trial: { "included-only": B, "tap-stdin": B }, router: { included: V, auto:B }, route: { "dry-run": B, stdin: B }, worker: { wait: V },
+  trial: { "included-only": B, "tap-stdin": B }, router: { included: V, auto:B, global:B }, route: { "dry-run": B, stdin: B }, worker: { wait: V },
   finish: { failed: B, stdin: B }, jobs: { stopped: B, wait: V },
   install: { lang: V, tools: V, node: V, mcp: B, "no-mcp": B, cloud: B, "no-cloud": B, skills: B, "no-skills": B, "no-hooks": B, "no-open": B, yes: B },
   uninstall: { yes: B }, init: { git: V }, doctor: { cwd: V }, status: {}, where: { cwd: V }, recall: {}, version: {},
@@ -2410,7 +2446,8 @@ const toggle = (flags, k) => (flags["no-" + k] !== undefined ? !flags["no-" + k]
 const USAGE = `samebrain ${VERSION} — one memory for Cursor, Claude Code and Codex
   samebrain run --included-only [--check COMMAND] <text or --stdin>  start native workers for one request
   samebrain run --included-only --job ID                      resume a queued job
-  samebrain router [on --included opus,astra,fable [--auto] | off]    only after verifying included use and paid extras off
+  samebrain router [--global] [on --included opus,astra,fable [--auto] | off]    only after verifying included use and paid extras off
+  samebrain router inherit                                remove the current project's override
   samebrain trial <id> --included-only [--tap-stdin]       isolated queue demo, requires provider extras off
   samebrain route [--dry-run] <text or --stdin>             plan locally or enqueue for existing sessions
   samebrain worker [--wait 0..300] | finish <id> <step> [--failed] <text or --stdin>
@@ -2425,6 +2462,7 @@ const USAGE = `samebrain ${VERSION} — one memory for Cursor, Claude Code and C
   samebrain hook session-start|capture --tool <cursor|claude|codex>     (called by the tools)`;
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
+  if (process.env.SAMEBRAIN_WORKER && cmd === "hook") return console.log("{}");
   if (cmd === "hook") {
     // a hook must never break a session, so its arguments are read leniently
     try { const tool = rest[rest.indexOf("--tool") + 1]; if (rest[0] === "session-start") hookSessionStart(tool); else if (rest[0] === "capture") hookCapture(tool); } catch { if (rest.includes("codex")) try { process.stdout.write("{}"); } catch { /* ignore */ } }
@@ -2436,6 +2474,8 @@ async function main() {
     if (!Object.prototype.hasOwnProperty.call(FLAGS, cmd)) throw new UsageError(`unknown command '${cmd}'`);
     const { flags, pos } = parseArgs(rest, FLAGS[cmd]);
     if (flags.help) return console.log(USAGE);
+    if (process.env.SAMEBRAIN_WORKER && ["router","run","route","trial","worker","finish"].includes(cmd))
+      throw new Error("nested routing disabled inside a Samebrain worker");
     if (cmd === "run" || cmd === "route") {
       if (cmd === "run" && (!flags["included-only"] || (flags.job !== undefined && (!flags.job || flags.stdin || pos.length || flags.check !== undefined))))
         throw new UsageError("run --included-only <request or --stdin or --job ID>");

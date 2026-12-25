@@ -11,7 +11,7 @@ test("desktop broker state does not escape into the standalone CLI; restrictions
     CODEX_WINDOWS_REGISTERED_CORE:"1",CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY:"family",
     CODEX_SESSION_ID:"session",CODEX_THREAD_ID:"thread",CLAUDE_CODE_SESSION_ID:"parent",
     CODEX_HOME:"home",CODEX_SANDBOX_NETWORK_DISABLED:"1",Path:"path"};
-  assert.deepEqual(childEnv(env),{CODEX_HOME:"home",CODEX_SANDBOX_NETWORK_DISABLED:"1",Path:"path"});
+  assert.deepEqual(childEnv(env),{CODEX_HOME:"home",CODEX_SANDBOX_NETWORK_DISABLED:"1",Path:"path",SAMEBRAIN_WORKER:"1"});
   assert.equal(env.CODEX_THREAD_ID,"thread");
   for (const key of ["ANTHROPIC_API_KEY","CLAUDE_CODE_USE_VERTEX","OPENAI_API_KEY","CODEX_API_KEY","CLAUDE_BIN","SAMEBRAIN_OPEN"])
     assert.throws(()=>guard({[key]:"set"}),/override/);

@@ -3,7 +3,8 @@
 ## 4.0.0
 
 - Local Arabic and English task routing for existing Claude Code and Codex sessions. Review, core work, UI and verification have separate owners, with ordered handoff and explicit failure recovery.
-- Project-level opt-in, session-bound claims and subscription login checks. No inference subprocess, paid fallback or automatic retry. Login status does not establish credit eligibility.
+- Manual workers remain the default. Explicit one-shot runs and opt-in automatic routing launch native subscription CLIs. A device default can cover existing and future projects, with per-project overrides. Login alone does not establish credit eligibility.
+- Windows workers use an independent sandbox. Job reports include stage timestamps and verification command receipts. Nested routing is blocked. There is no paid fallback or automatic retry.
 - Separate private queue per checkout. The existing active task, sessions, memory and MCP settings are unchanged.
 
 ## 3.2.1
