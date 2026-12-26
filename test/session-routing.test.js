@@ -59,7 +59,10 @@ function deviceFixture(t) {
   const pre=write(s.home,"pre.cjs",[
     'const cp=require("node:child_process"),spawn=cp.spawnSync;',
     'cp.spawnSync=(cmd,args,opt)=>{',
-    'if(cmd!=='+JSON.stringify(adb)+')return spawn(cmd,args,opt);',
+    'const fs=require("node:fs"),path=require("node:path");',
+    'if(!["adb","adb.exe"].includes(path.basename(cmd)))return spawn(cmd,args,opt);',
+    // On Windows the temporary folder can be spelled RUNNER~1 or runneradmin.
+    'if(fs.realpathSync.native(cmd)!==fs.realpathSync.native('+JSON.stringify(adb)+'))throw Error("Unexpected ADB executable");',
     'require("node:fs").appendFileSync('+JSON.stringify(log)+',args.join(" ")+"\\n");',
     'return {status:0,stdout:"List of devices attached\\nPRIVATE\\t"+(process.env.TARGET||"device")+"\\n"};};'
   ].join("\n"));
