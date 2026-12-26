@@ -117,9 +117,17 @@ additional connectors may need a separate workflow. Tests that must write
 inside the repository can be blocked by the read-only verification sandbox.
 
 Use `samebrain jobs ID` to inspect timestamps, reports and command receipts.
+If Claude reports a denied tool, the runner continues only after a successful
+turn on the requested model with an explicit DONE line and a handoff report.
+Blocked or ambiguous reports stop the stage. The denied action stays denied.
+`receipt.permissionDenials` records the count and up to 20 tool names and
+project-relative paths. External and sensitive paths are masked.
+
 A job that fails, is interrupted or does not pass its preflight is parked with the
 reason, and later requests continue. Inspect the workspace, then run
-`samebrain run --included-only --job ID` to resume it. There is no automatic retry. Disabling automatic mode stops
+`samebrain run --included-only --job ID` to resume it. A retry clears the receipt
+and timestamps of the failed attempt and retains its last denial summary in
+`previousDenials`. There is no automatic retry. Disabling automatic mode stops
 new automatic claims and does not kill an in-flight command.
 
 ### Single-job subscription trial (original demo)

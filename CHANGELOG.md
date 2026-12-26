@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.0.2
+
+- A Claude stage that finished its work is no longer thrown away because one optional tool was denied. It counts as done only after a successful turn on the requested model whose report starts with a DONE line. A blocked, empty or unconfirmed report still stops the stage, and the denied action stays denied.
+- `samebrain jobs ID` shows what was denied in `receipt.permissionDenials`: the count and up to 20 tool names with project-relative paths. Commands, queries and edit contents are never kept, and external or sensitive paths are masked.
+- Retrying a failed stage clears its receipt and timestamps, and keeps the last denials in `previousDenials`.
+- On Windows, a finished stage is no longer reported as failed because an antivirus or indexer held the job file for a moment.
+
 ## 4.0.1
 
 The first published 4.x release. 4.0.0 was only on `main`, so its install links did not work.

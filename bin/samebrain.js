@@ -15,7 +15,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 
-const VERSION = "4.0.1";
+const VERSION = "4.0.2";
 const IS_WIN = process.platform === "win32";
 const HOME = os.homedir();
 const HUB = process.env.SAMEBRAIN_HOME || path.join(HOME, ".samebrain");
@@ -2218,8 +2218,8 @@ const ROUTER_DEFAULTS = path.join(HUB, "state", "router-defaults.json");
 function routeRead(file) {
   let data;
   try {
-    if (!fs.lstatSync(file).isFile()) throw new Error();
-    data = JSON.parse(readText(file));
+    if (!patiently(() => fs.lstatSync(file)).isFile()) throw new Error();
+    data = JSON.parse(patiently(() => readText(file)));
   } catch (e) {
     if (e.code !== "ENOENT") throw new Error("router state unreadable, refusing to overwrite");
     data = { version: 1, included: [], jobs: [], inherit: file !== ROUTER_DEFAULTS };
@@ -2241,12 +2241,21 @@ function routeRead(file) {
     throw new Error("invalid router state, refusing to overwrite");
   return data;
 }
+/** On Windows an antivirus or indexer can hold a file for a moment. Wait up to two seconds for it. */
+function patiently(fn) {
+  for (let i = 0; ; i++) {
+    try { return fn(); } catch (e) {
+      if (i >= 40 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e;
+      sleep(50);
+    }
+  }
+}
 function routeChange(file, update) {
   const lock = file + ".lock", tmp = file + "." + crypto.randomUUID();
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   // Never steal a lock, even if a process appears stale. Recheck ownership inside it.
   for (let i = 0; ; i++) {
-    try { fs.mkdirSync(lock); break; } catch (e) {
+    try { patiently(() => fs.mkdirSync(lock)); break; } catch (e) {
       if (e.code !== "EEXIST") throw e;
       if (i >= 100) throw new Error("router busy, retry after checking the owner of router.json.lock");
       sleep(20);
@@ -2257,12 +2266,12 @@ function routeChange(file, update) {
     if (result !== null) {
       const saved = data.inherit ? { version:1, inherit:true, included:[], jobs:data.jobs } : data;
       fs.writeFileSync(tmp, JSON.stringify(saved, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-      fs.renameSync(tmp, file);
+      patiently(() => fs.renameSync(tmp, file));
     }
     return result;
   } finally {
     try { fs.unlinkSync(tmp); } catch { /* already renamed */ }
-    fs.rmdirSync(lock);
+    patiently(() => fs.rmdirSync(lock));
   }
 }
 const pendingStep = (j) => j.steps.find((s) => s.state !== "done");
@@ -2285,6 +2294,7 @@ function busyError(j) {
       ", or samebrain jobs remove " + j.id + ")");
 }
 function requeue(step) {
+  if (step.receipt?.permissionDenials) step.previousDenials = step.receipt.permissionDenials;
   step.state = "queued";
   for (const k of ["session", "result", "receipt", "startedAt", "finishedAt", "runner", "worker"]) delete step[k];
 }
@@ -2524,11 +2534,15 @@ async function runJob(id, check, perform, options = {}) {
       requeue(step);
     }
     // Nothing has run yet, so a plan made by an earlier release can still be replaced.
-    if (j.steps.every((s) => s.state === "queued")) j.steps = routePlan(j.request);
+    // What a requeued stage was denied before stays with it.
+    if (j.steps.every((s) => s.state === "queued")) j.steps = routePlan(j.request).map((s) => {
+      const previousDenials = j.steps.find((old) => old.stage === s.stage)?.previousDenials;
+      return previousDenials ? { ...s, previousDenials } : s;
+    });
     j.runner = process.pid;
     return j;
   });
-  let key;
+  let key, receipt;
   try {
     const plan = routePlan(original.request), start = original.steps.indexOf(pendingStep(original));
     const validate = (data, index) => {
@@ -2550,6 +2564,7 @@ async function runJob(id, check, perform, options = {}) {
     validate(routeRead(file), start);
     await check(routeText(original.request, 8000), plan.slice(start), original.check === undefined ? undefined : routeText(original.check, 500));
     for (let i = start; i < plan.length; i++) {
+      receipt = undefined;
       subscriptionLogin(plan[i].owner);
       const previous = routeChange(file, data => {
         const j = validate(data, i);
@@ -2560,24 +2575,32 @@ async function runJob(id, check, perform, options = {}) {
       });
       const onWorker = (pid) => routeChange(file, data => { claimed(data).s.worker = pid; return true; });
       const out = await perform(plan[i], original.request, previous, onWorker);
+      receipt = out?.receipt;
       const result = workerText(typeof out === "string" ? out : out?.result);
       const view = routeChange(file, data => {
         const { j, s } = claimed(data);
         endStep(s, "done", result);
-        if (out.receipt) s.receipt = out.receipt;
+        if (receipt) s.receipt = receipt;
         if (!pendingStep(j)) delete j.runner;
         return jobView(j, data.included);
       });
+      if (receipt?.permissionDenials) console.error("Claude reported completion with tool denials: " + JSON.stringify(receipt.permissionDenials));
       if (view.state === "done") return view;
     }
   } catch (err) {
     // Keep the reason with the job and let later requests pass.
     const message = maskText(String(err?.message || err)), reason = message.slice(0, 300);
+    const denials = err?.denials || receipt?.permissionDenials;
+    if (denials) console.error("Claude tool denials: " + JSON.stringify(denials));
     try {
       routeChange(file, data => {
         const j = find(data), s = j && pendingStep(j);
         if (!s || j.runner !== process.pid) return null;
-        if (s.state === "running") endStep(s, "failed", reason); else s.result = reason;
+        if (s.state === "running" && s.tool === "claude" && denials) {
+          endStep(s, "failed", "Completion unconfirmed: " + reason + ". Inspect permissionDenials and the workspace before retrying.");
+          s.receipt = { engine: "claude", model: s.model, permissionDenials: denials };
+        } else if (s.state === "running") endStep(s, "failed", reason);
+        else s.result = reason;
         delete j.runner; j.parked = true;
         return true;
       });

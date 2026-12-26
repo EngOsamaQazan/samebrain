@@ -1,7 +1,7 @@
 "use strict";
 const {createHash} = require("node:crypto");
 const {limits} = require("./trial-quota");
-const {childEnv, guard, call, checkLimits, claudeOutput} = require("./subscription-runtime");
+const {childEnv, guard, call, checkLimits, claudeOutput, claudeDenials, maskDenied} = require("./subscription-runtime");
 
 const win = process.platform === "win32" ? ["-c",'windows.sandbox="elevated"'] : [];
 async function probe(cmd) {
@@ -21,7 +21,8 @@ function promptFor(s, request, previous, check) {
     "Use your file tools to create or edit the necessary files in this directory when requested. Do not just describe files. "+
       (s.stage==="implementation" ? "Include requested test files for your core logic. Do not run commands. Follow the contract and document exports." :
        s.stage==="frontend" ? "Build the actual interface connected to the implemented logic. Use local assets. Do not run tests assigned to verification." : ""),
-    "Respond with concise handoff notes, filenames and key decisions (under 3000 characters). Begin with BLOCKED if any part of your own stage could not be done."
+    "Respond with concise handoff notes, filenames and key decisions (under 3000 characters). Begin with BLOCKED if any part of your own stage could not be done.",
+    ...(s.tool==="claude" ? ["Respect tool denials. Do not retry a denied action. If all deliverables are complete, put DONE alone on the first line, then summarize the outcome. Never include private paths or denied tool inputs."] : [])
   ].join("\n");
 }
 function claudeArgs(s) {
@@ -36,6 +37,31 @@ function codexArgs(s) {
     "--model",s.model,"-c","model_reasoning_effort="+JSON.stringify(s.effort),
     "-c",'forced_login_method="chatgpt"',"-c",'model_provider="openai"',"-c","mcp_servers={}",
     "-c","features.multi_agent=false","-c","sandbox_workspace_write.network_access=false","-"];
+}
+const BLOCKER = /^[\s*#_]*(BLOCKED|FAIL(?:ED)?)\b/i;
+const blockerError = (s, answer) => new Error(s.stage+" reported a blocker: "+answer.replace(/\s+/g," ").trim().slice(0,200));
+/** The report and receipt of a Claude stage. After a tool denial only an explicit DONE line confirms the stage. */
+function readClaude(raw, s) {
+  let response;
+  try { response = JSON.parse(raw); } catch { /* the parser's message would quote the output */ }
+  if (!response || typeof response !== "object") throw new Error("Invalid Claude response");
+  const denials = claudeDenials(response);
+  const receipt = {engine:"claude",model:s.model};
+  if (Number.isSafeInteger(response.num_turns)) receipt.turns = response.num_turns;
+  if (denials) receipt.permissionDenials = denials;
+  try {
+    const report = claudeOutput(response,s.model).trim();
+    const done = /^[*#_ \t]*DONE[*_.:! \t]*(?:\r?\n|$)/i;
+    const answer = report.replace(done,"").trim();
+    if (!answer) throw new Error("the stage returned an empty result");
+    // The text of a blocker may quote the denied action, so it is only passed on without denials.
+    if (BLOCKER.test(answer)) throw denials ? new Error(s.stage+" incomplete or blocked") : blockerError(s,answer);
+    if (denials && !done.test(report)) throw new Error("Claude did not confirm completion after a tool denial");
+    return {answer:denials ? maskDenied(answer,response) : answer, receipt};
+  } catch (error) {
+    if (denials) error.denials = denials;
+    throw error;
+  }
 }
 function readCodex(raw, s, check) {
   const events = raw.trim().split(/\r?\n/).map(l=>JSON.parse(l));
@@ -166,18 +192,14 @@ function driver({findClaudeBin,codexPrograms,subscriptionLogin,checkCommand}) {
     let answer, receipt;
     console.error("Starting "+s.stage+" / "+s.model+" / "+s.effort);
     if (s.tool==="claude") {
-      const raw = await call(claude,claudeArgs(s),prompt,undefined,onWorker);
-      answer = claudeOutput(raw,s.model);
-      const response = JSON.parse(raw);
-      if (response.permission_denials?.length) throw new Error("A Claude tool was denied");
-      receipt = {engine:"claude",model:s.model,turns:response.num_turns};
+      ({answer,receipt} = readClaude(await call(claude,claudeArgs(s),prompt,undefined,onWorker),s));
     } else {
       checkLimits(await limits(codex,childEnv()));
       ({answer,receipt} = readCodex(await call(codex,codexArgs(s),prompt,undefined,onWorker),s,checkCommand));
     }
-    if (/^[\s*#_]*(BLOCKED|FAIL(?:ED)?)\b/i.test(answer)) throw new Error(s.stage+" reported a blocker: "+answer.replace(/\s+/g," ").trim().slice(0,200));
+    if (BLOCKER.test(answer)) throw blockerError(s,answer);
     return {result:answer.trim(), receipt}; // runJob cleans and shortens it
   }
   return {check,perform};
 }
-module.exports={driver,childEnv,guard,probe,readCodex,checksIn,matchesCommand,claudeArgs,codexArgs,promptFor};
+module.exports={driver,childEnv,guard,probe,readClaude,readCodex,checksIn,matchesCommand,claudeArgs,codexArgs,promptFor};
