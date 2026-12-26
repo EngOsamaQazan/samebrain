@@ -50,6 +50,8 @@ test("one-shot driver locks, hands off results, stops on failure and leaves rout
   assert.equal(ok(["jobs",j.id]).steps[0].state,"queued");
   assert.notEqual(attempt({STOP:"implementation"}).status,0);
   assert.deepEqual(ok(["jobs",j.id]).steps.map(s=>s.state),["done","failed","queued","queued"]);
+  assert.equal(ok(["jobs",j.id]).parked,true);
+  assert.equal(ok(["jobs",j.id]).steps[1].result,"stop");
   ok(["jobs","retry",j.id]);
   const result=attempt({});
   assert.equal(result.status,0,result.stderr);

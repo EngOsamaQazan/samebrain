@@ -1,5 +1,9 @@
 "use strict";
-const {spawnSync} = require("node:child_process");
+const {spawn, spawnSync} = require("node:child_process");
+const path = require("node:path");
+
+const WIN = process.platform === "win32";
+const MAX_OUTPUT = 32*1024*1024;
 
 // A new CLI has no desktop broker. Do not inherit the desktop's IPC endpoints,
 // thread identity or registered runtime. Security and network restrictions stay.
@@ -11,19 +15,90 @@ function childEnv(env = process.env) {
   copy.SAMEBRAIN_WORKER = "1";
   return copy;
 }
+// Claude Desktop also exports the native service URL. An exact match
+// changes no destination. Credentials and subscription checks remain separate.
+function nativeClaudeUrl(key, value) {
+  return key.toUpperCase() === "ANTHROPIC_BASE_URL" &&
+    (value === "https://api.anthropic.com" || value === "https://api.anthropic.com/");
+}
 function guard(env = process.env) {
-  for (const k of Object.keys(env))
+  for (const k of Object.keys(env)) {
+    if (nativeClaudeUrl(k, env[k])) continue;
     if (/^(CLAUDE_BIN$|SAMEBRAIN_OPEN$|ANTHROPIC_|CLAUDE_CODE_(USE_|OAUTH|API_|PROXY)|OPENAI_(API|BASE|CUSTOM)|CODEX_(API|BASE)|AZURE_OPENAI)/i.test(k) && env[k])
       throw new Error("Provider or executable override detected. No automatic execution.");
-}
-function call(cmd, args, input, timeout = 1200000) {
-  const r = spawnSync(cmd, args, {input, encoding:"utf8", windowsHide:true,
-    env:childEnv(), timeout, maxBuffer:32*1024*1024});
-  if (r.error || r.status !== 0) {
-    const reason = (r.stderr + r.stdout).match(/rate limit|usage limit|usage credits|not logged in|authentication|model is not supported|model not found|unknown option|unexpected argument|sandbox setup|quota exceeded|permission denied|provisioning service is unavailable|approval request failed/i);
-    throw new Error("CLI stopped: " + (r.error?.code || reason?.[0] || r.status));
   }
-  return r.stdout;
+}
+/** Stop a worker and everything it started. Elsewhere than on Windows it leads its own process group. */
+function killTree(child, signal) {
+  if (!child.pid) return;
+  if (WIN) {
+    const r = spawnSync(path.join(process.env.SystemRoot || "C:\\Windows","System32","taskkill.exe"),
+      ["/pid",String(child.pid),"/t","/f"], {windowsHide:true, stdio:"ignore", timeout:10000});
+    if (!r.error && r.status === 0) return;
+  } else {
+    try { process.kill(-child.pid,signal); return; } catch { /* the group is gone or was never created */ }
+  }
+  try { child.kill(signal); } catch { /* already stopped */ }
+}
+/** Run a native client and resolve with its output. onWorker gets the process id before the client gets its input. */
+function call(cmd, args, input, timeout = 1200000, onWorker) {
+  return new Promise((resolve, reject) => {
+    const out = [], err = [], timers = [];
+    let child, stopped, exited, settled = false;
+    const text = chunks => Buffer.concat(chunks).toString("utf8");
+    const onSignal = signal => stop("interrupted by "+signal);
+    function done(status) {
+      if (settled) return;
+      settled = true;
+      timers.forEach(clearTimeout);
+      process.off("SIGINT",onSignal); process.off("SIGTERM",onSignal);
+      if (!stopped && status === 0) return resolve(text(out));
+      const reason = (text(err) + text(out)).match(/rate limit|usage limit|usage credits|not logged in|authentication|model is not supported|model not found|unknown option|unexpected argument|sandbox setup|quota exceeded|permission denied|provisioning service is unavailable|approval request failed/i);
+      reject(new Error("CLI stopped: " + (stopped || reason?.[0] || status)));
+    }
+    function stop(reason) {
+      if (stopped || settled) return;
+      stopped = reason;
+      killTree(child,"SIGTERM");
+      if (!WIN) timers.push(setTimeout(() => killTree(child,"SIGKILL"),2000));
+      // A detached grandchild may hold the pipes open. Do not wait for it forever.
+      timers.push(setTimeout(() => {
+        child.stdout.destroy(); child.stderr.destroy(); child.unref(); done(null);
+      },5000));
+    }
+    function collect(stream, chunks) {
+      let size = 0;
+      stream.on("data", chunk => {
+        if (stopped) return;
+        size += chunk.length;
+        if (exited) exited.refresh(); // still reading what the client wrote
+        if (size > MAX_OUTPUT) return stop("ENOBUFS");
+        chunks.push(chunk);
+      });
+      stream.on("error", () => {});
+    }
+    try {
+      child = spawn(cmd, args, {windowsHide:true, env:childEnv(), detached:!WIN, stdio:["pipe","pipe","pipe"]});
+    } catch (e) { return reject(new Error("CLI stopped: " + (e.code || e.message))); }
+    child.on("error", e => {
+      if (child.pid) return; // a failed kill, the timers above finish the call
+      stopped = e.code || "spawn failed"; done(null);
+    });
+    child.on("close", status => done(status));
+    // A helper the client leaves running (Codex's Windows sandbox does) may hold the pipes open for minutes.
+    child.on("exit", status => {
+      if (stopped || settled) return;
+      timers.push(exited = setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); done(status); },1500));
+    });
+    child.stdin?.on("error", () => {}); // the client may exit without reading everything
+    if (!child.pid) return;
+    collect(child.stdout,out); collect(child.stderr,err);
+    process.on("SIGINT",onSignal); process.on("SIGTERM",onSignal);
+    timers.push(setTimeout(() => stop("ETIMEDOUT"),timeout));
+    // Losing the note is no reason to lose the work.
+    try { onWorker?.(child.pid); } catch { /* the runner's own id is stored already */ }
+    child.stdin.end(input);
+  });
 }
 function checkLimits(q) {
   if (q.id !== "codex" || !["plus","pro","prolite"].includes(q.plan) ||
@@ -38,4 +113,4 @@ function claudeOutput(raw, model) {
     throw new Error("Claude model or successful response unconfirmed");
   return r.result;
 }
-module.exports = {childEnv,guard,call,checkLimits,claudeOutput};
+module.exports = {childEnv,guard,call,checkLimits,claudeOutput,nativeClaudeUrl};

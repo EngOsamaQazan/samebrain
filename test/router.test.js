@@ -63,6 +63,49 @@ test("mixed implementation and UI requests keep both owners without turning a re
   assert.deepEqual(stages("نفذ واجهة عربية"), ["frontend"]);
   assert.deepEqual(stages("صمم صفحة تسجيل الدخول"), ["frontend"]);
 });
+test("read-only requests get no write stage, negated verbs are not changes", () => {
+  const stages = (q) => routePlan(q).map((s) => s.stage);
+  for (const q of [
+    "Review the login page and do not change anything", "Review the API, don't edit or create files", "Review the dashboard without modifying the code",
+    "Audit the database schema. No changes.", "Explain the login function, never write files", "Explain the dashboard, change nothing",
+    "Review the design of the reports page", "Review the last update to the API",
+    "راجع الواجهة ولا تعدل شيئاً", "راجع صفحة الدخول بدون أي تعديل", "حلّل دالة الحساب دون تغيير الكود", "راجع الواجهة من غير ما تعدل",
+    "راجع قاعدة البيانات واكتبلي ملاحظاتك بدون تعديل الملفات", "Review the API and write a short report", "راجع المشروع وما تغيّر شي", "راجع الدوال غير المستخدمة وغير ذلك",
+    "راجع قاعدة البيانات بلا تنفيذ", "حلّل خطورة الثغرات في الواجهة", "راجع معدل الأخطاء في الصفحة", "راجع طبقات الواجهة بناءً على المعايير",
+  ]) assert.deepEqual(stages(q), ["analysis"], q);
+  for (const q of ["Review the code and run the tests, do not change anything", "راجع الكود وشغّل الاختبارات بدون تعديل"])
+    assert.deepEqual(stages(q), ["analysis", "verification"], q);
+  assert.deepEqual(stages("Review the code, do not run tests"), ["analysis"]);
+  assert.deepEqual(stages("Run tests without modifying files"), ["verification"]);
+});
+test("a limit on one part keeps the requested change, Arabic stems match only at word starts", () => {
+  const stages = (q) => routePlan(q).map((s) => s.stage);
+  for (const q of ["Fix the login but do not change the API", "أصلح تسجيل الدخول ولا تعدل الـ API"]) assert.deepEqual(stages(q), ["implementation"], q);
+  assert.deepEqual(stages("Make the dashboard nicer without changing the code"), ["frontend"]);
+  assert.deepEqual(stages("Design the dashboard, do not touch any other files"), ["frontend"]);
+  // تراجع is not راجع, نواجه is not واجه, معدل is not عدل, خطورة is not طور
+  for (const q of ["تراجع الأداء اليوم", "نواجه بطئاً", "معدل الدوران", "خطورة الوضع"]) assert.deepEqual(stages(q), ["general"], q);
+  for (const q of ["وطوّر الخدمة", "فعدّل الإعدادات", "أصلح الخطأ"]) assert.deepEqual(stages(q), ["implementation"], q);
+  // A review that also asks for an edit is not read-only.
+  for (const q of ["راجع الكود وغيّر أسماء المتغيرات", "راجع الكود واحذف الدوال غير المستخدمة", "راجع الخدمة وحسّنها", "Review the code and remove dead functions", "Review the data and create a report component"])
+    assert.deepEqual(stages(q), ["analysis", "implementation"], q);
+  for (const q of ["وصمّم الواجهة", "صمم واجهات", "صمم شعاراً للواجهة", "وصمم بالصفحات"]) assert.deepEqual(stages(q), ["frontend"], q);
+  assert.deepEqual(stages("طوّر API للفواتير"), ["implementation"]);
+});
+test("ordinary text with field names is accepted, credential values are not", (t) => {
+  const f = fixture(t);
+  for (const text of ["Add password: string to the form", "Add password: varchar(255), access_token: text", "Set api_key: null by default",
+    "Read api_key=process.env.API_KEY here", "Use password=<your password> as example", "Fix `if (password === other)`", "Use postgres://user:<password>@host"])
+    assert.ok(f.ok(["route", "--dry-run", text]).preview, text);
+  assert.equal(f.ok(["route", "--stdin"], {}, "Fix one\r\nand two\r\n").state, "blocked");
+  assert.equal(f.ok(["jobs"]).length, 1);
+  assert.equal(f.ok(["route", "--stdin"], {}, "Fix one\nand two").duplicate, true);
+  for (const text of ["Use password=hunter2", 'Use password: "hunter2"', "Use api_key=process.env.KEY||'hunter2'", "Use postgres://user:hunter2@host", "Fix\u0007 it"])
+    assert.equal(f.run(["route", text]).code, 2, text);
+  assert.equal(f.run(["route", "--check", "x --password=hunter2", "run tests"]).code, 2);
+  assert.equal(f.ok(["route", "--dry-run", "--check", "npm test", "run tests"]).check, "npm test");
+  assert.equal(f.run(["route", "--check", "npm test", "write code"]).code, 2);
+});
 test("preview and queue are offline, deduplicate pending work, never run user text or inject it at startup", (t) => {
   const f = fixture(t), text = 'design UI $(touch Surprise) "quoted"';
   assert.ok(f.ok(["route", "--dry-run", "--stdin"], {}, text).preview);
@@ -115,6 +158,17 @@ test("disabled or unknown models, missing sessions and paid overrides fail close
   assert.equal(f.ok(["jobs", job.id]).state, "queued");
   f.ok(["router", "off"]);
   assert.equal(f.ok(["jobs", job.id]).state, "blocked");
+});
+test("Claude native desktop endpoint still needs a real subscription login", t => {
+  const f=fixture(t); f.enable();
+  const session={...f.session("fable"),ANTHROPIC_BASE_URL:"https://api.anthropic.com"};
+  const j=f.ok(["route","Review architecture"]);
+  for(const extra of [{ANTHROPIC_BASE_URL:"https://proxy.invalid"},{ANTHROPIC_API_KEY:"set"},
+    {LOGIN:JSON.stringify({...claudeLogin,authMethod:"api_key"})},
+    {LOGIN:JSON.stringify({...claudeLogin,loggedIn:false})},
+    {LOGIN:JSON.stringify({...claudeLogin,subscriptionType:"pro"})}])
+    assert.notEqual(f.run(["worker"],{...session,...extra}).code,0);
+  assert.equal(f.ok(["worker"],session).id,j.id);
 });
 test("Codex rejects API key login, ambiguous output and missing client", (t) => {
   const f = fixture(t); f.enable();

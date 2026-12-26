@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.0.1
+
+The first published 4.x release. 4.0.0 was only on `main`, so its install links did not work.
+
+- The install command works again, with the one-file fallback when `npx` is missing.
+- Automatic routing works from the Claude desktop app, which sets Anthropic's own address. Any other address or key is still refused.
+- A request to review without changes gets no stage that can write. Before, words such as "do not change anything" or Arabic words that contain a verb could add one.
+- Verification fails when any test, lint or build command failed, also when a later command succeeded. `route` accepts `--check`.
+- A finished stage is no longer marked as failed because its report mentions a field such as `password: string` or has Windows line ends. Requests with Windows line ends are accepted.
+- A failed or interrupted automatic job is parked with its reason and no longer blocks other requests. Sending the same request again resumes a job that never started.
+- Stopping an automatic run also stops the model it started.
+- The first automatic run on Windows no longer times out while Codex prepares its sandbox in the background. A check the sandbox refuses is reported with the reason.
+- The Cursor routing rule is updated and removed by later releases. A rule you edited stays.
+
 ## 4.0.0
 
 - Local Arabic and English task routing for existing Claude Code and Codex sessions. Review, core work, UI and verification have separate owners, with ordered handoff and explicit failure recovery.

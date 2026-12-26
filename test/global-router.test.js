@@ -3,6 +3,7 @@ const test=require("node:test");
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const {sandbox,project,read,write}=require("./helpers");
+const {hash}=require("../bin/samebrain");
 
 function setup(t) {
   const s=sandbox(), a=project(s.home,"a"), b=project(s.home,"b");
@@ -53,6 +54,27 @@ test("all three session hooks and installed coordinator instructions cover autom
   s.run(["install","--no-open"]);
   s.run(["uninstall"]);
   assert.equal(read(s.home,".cursor/rules/samebrain-routing.mdc"),"custom\n");
+});
+test("a Cursor rule from any release is updated and removed, an edited one stays",t=>{
+  const {s}=setup(t), rule=".cursor/rules/samebrain-routing.mdc";
+  const install=(...args)=>assert.equal(s.run(["install","--no-mcp","--no-cloud","--no-open",...args]).code,0);
+  install("--lang","en");
+  const current=read(s.home,rule), [,text,mark]=/^([\s\S]*\n)<!-- samebrain:rule ([0-9a-f]+) -->\n$/.exec(current);
+  assert.equal(mark,hash(text));
+  install("--lang","ar");
+  assert.match(read(s.home,rule),/توزيع العمل/);
+  const other="---\nalwaysApply: true\n---\n\nWording of another release\n", signed=other+"<!-- samebrain:rule "+hash(other)+" -->\n";
+  // Another release, the same with CRLF, and the unsigned 4.0.0 text are ours.
+  for (const old of [signed,signed.replace(/\n/g,"\r\n"),text]) {
+    write(s.home,rule,old); install("--lang","en");
+    assert.equal(read(s.home,rule),current);
+    write(s.home,rule,old); s.run(["uninstall"]);
+    assert.equal(fs.existsSync(s.p(rule)),false);
+  }
+  for (const custom of [signed.replace("another","my"),current+"my note\n",other]) {
+    write(s.home,rule,custom); install("--lang","en"); s.run(["uninstall"]);
+    assert.equal(read(s.home,rule),custom);
+  }
 });
 test("a child cannot recursively submit or turn on automatic routing",t=>{
   const {s,a,run,on}=setup(t);

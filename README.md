@@ -38,7 +38,7 @@ If you close a session without saying anything, its last reply is still there fo
 
 ## Route work to subscription sessions
 
-Use `node "$HOME/.samebrain/bin/samebrain.js"` in place of `samebrain` if it is not on PATH. For the hooks, install from the checkout with `node bin/samebrain.js install --no-open`, trust the hooks in the official clients, and start fresh sessions.
+Use `node "$HOME/.samebrain/bin/samebrain.js"` in place of `samebrain` if it is not on PATH. Install as described above, trust the hooks in the official clients, and start fresh sessions.
 
 Preview a plan in any folder. This performs no network, login or queue operations.
 
@@ -51,7 +51,7 @@ The local Arabic/English keyword rules map analysis and review to Fable 5.2, imp
 
 ### Automatic runs in a trusted workspace
 
-Use the full checkout or a local installation from it. Start in the directory that
+The one-file fallback install does not include this part. Start in the directory that
 the models may read and change. Keep secrets and unrelated files outside it.
 The router selects stages from the request. There is no required input filename,
 output format, framework or task fixture. A writing task may use only Opus.
@@ -66,7 +66,7 @@ or Ultra for Fable, and stops on missing Codex quota data, available credits or
 more than 85% usage in a reported window. The percentage is a local margin.
 
 For one request, run a command like the following. Use `--stdin` for longer
-requests. The optional `--check` requires the named command to succeed in
+requests. The optional `--check`, also accepted by `route`, requires the named command to succeed in
 the verification stage. It is not executed by the host.
 
 ```sh
@@ -117,9 +117,9 @@ additional connectors may need a separate workflow. Tests that must write
 inside the repository can be blocked by the read-only verification sandbox.
 
 Use `samebrain jobs ID` to inspect timestamps, reports and command receipts.
-For a failed stage inspect the workspace, run `samebrain jobs retry ID`, then
-`samebrain run --included-only --job ID` to continue. A preflight failure leaves
-the job queued. There is no automatic retry. Disabling automatic mode stops
+A job that fails, is interrupted or does not pass its preflight is parked with the
+reason, and later requests continue. Inspect the workspace, then run
+`samebrain run --included-only --job ID` to resume it. There is no automatic retry. Disabling automatic mode stops
 new automatic claims and does not kill an in-flight command.
 
 ### Single-job subscription trial (original demo)
@@ -162,7 +162,7 @@ allowance and absence of credits before each Codex launch. Stop if unsure.
 3. In this **same checkout**, open your usual signed-in native workers with High effort selected. Their SessionStart hooks must report `claude-fable-5-2`, `claude-opus-5-6` or `gpt-6.3-astra`. Start a fresh session after switching models. Ask each worker to **“Run samebrain worker --wait 60, handle only your assignment, report the result with samebrain finish, then check for another ready step of this job. Stop if idle or quota is uncertain.”** A waiting worker receives the next matching stage automatically. Workers do not wake up after their wait expires. Cursor can coordinate, but cannot claim a Claude or Codex identity.
 4. The claiming session reports `samebrain finish JOB_ID STEP --stdin` with a concise outcome, or adds `--failed`. Use `samebrain jobs` for the queue and `samebrain jobs JOB_ID --wait 60` for a combined report after completion, failure, blocking or timeout. Check the returned state before claiming success. Completion is self-reported. Verify the work before merging.
 
-One stage runs at a time in FIFO order per checkout. A failed stage blocks the queue until `samebrain jobs retry JOB_ID` or `samebrain jobs remove JOB_ID`. For abandoned running work, stop the old worker before using either command with `--stopped`. Pausing routing does not interrupt running sessions. After a crash, remove a leftover `router.json.lock` directory only after checking that no process owns it.
+One stage runs at a time in FIFO order per checkout. In manual mode a failed stage blocks the queue until `samebrain jobs retry JOB_ID` or `samebrain jobs remove JOB_ID`. For abandoned running work, stop the old worker before using either command with `--stopped`. Pausing routing does not interrupt running sessions. After a crash, remove a leftover `router.json.lock` directory only after checking that no process owns it.
 
 The private queue lives in `~/.samebrain/projects/<checkout-id>/router.json` apart from the shared work index, including in repo mode. No prompts are injected at session start. Use `--stdin` to avoid shell history, keep secrets out of tasks and results, and remove finished jobs when no longer needed. Local sessions and files are trusted. This is a coordination mechanism, not a sandbox.
 

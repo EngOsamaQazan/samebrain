@@ -2,7 +2,7 @@
 // A narrowly scoped demo, not a general unattended agent. No shell interpolation,
 // project-wide read access for Claude, automatic retry, paid fallback or deployment.
 const fs = require("node:fs");
-const { childEnv, call:invoke, checkLimits, claudeOutput } = require("./subscription-runtime");
+const { childEnv, call:invoke, checkLimits, claudeOutput, guard } = require("./subscription-runtime");
 const { limits } = require("./trial-quota");
 const outputs = { analysis: "analysis.txt", implementation: "summary.cjs", frontend: "index.html", verification: "verification.txt" };
 
@@ -37,9 +37,7 @@ function driver({ findClaudeBin, codexPrograms, subscriptionLogin, tap }) {
       if (steps.length !== 1 || steps[0].stage !== "verification") throw new Error("TAP input is only for a pending verification");
       tap = tapSummary(tap);
     }
-    if (process.env.CLAUDE_BIN || process.env.SAMEBRAIN_OPEN ||
-        Object.keys(process.env).some(k => /^(ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_OAUTH|OPENAI_API|OPENAI_BASE|CODEX_API|CODEX_BASE|AZURE_OPENAI)/i.test(k) && process.env[k]))
-      throw new Error("Provider or executable override not allowed");
+    guard();
     if (!steps.every(s => Object.hasOwn(outputs, s.stage)) || !request.includes("tasks.json"))
       throw new Error("Only the local tasks.json demo is supported");
     if (!fs.lstatSync("tasks.json").isFile() || fs.statSync("tasks.json").size > 4096)
@@ -61,7 +59,7 @@ function driver({ findClaudeBin, codexPrograms, subscriptionLogin, tap }) {
       checkLimits(await limits(codex,childEnv()));
     }
   }
-  async function perform(s, request, previous) {
+  async function perform(s, request, previous, onWorker) {
     const verify = s.stage === "verification";
     const instruction = {
       analysis: "Return a short data contract for a flat {total,queued,running,done,failed} result and expected counts, including empty input. Unknown states count only in total. Under 750 characters.",
@@ -75,15 +73,15 @@ function driver({ findClaudeBin, codexPrograms, subscriptionLogin, tap }) {
     console.error("Starting "+s.stage+" with "+s.model+" ("+s.effort+")");
     let answer;
     if (s.tool === "claude") {
-      const raw = invoke(claude, ["--print","--safe-mode","--strict-mcp-config","--tools","","--no-session-persistence",
-        "--output-format","json","--model",s.model,"--effort",s.effort], prompt);
+      const raw = await invoke(claude, ["--print","--safe-mode","--strict-mcp-config","--tools","","--no-session-persistence",
+        "--output-format","json","--model",s.model,"--effort",s.effort], prompt, undefined, onWorker);
       answer = claudeOutput(raw, s.model);
     } else {
       checkLimits(await limits(codex,childEnv()));
-      const raw = invoke(codex, ["--ask-for-approval","never","exec","--ignore-user-config","--ephemeral","--skip-git-repo-check","--json",
+      const raw = await invoke(codex,["--ask-for-approval","never","exec","--ignore-user-config","--ephemeral","--skip-git-repo-check","--json",
         ...(process.platform === "win32" ? ["-c",'windows.sandbox="elevated"'] : []),
         "--sandbox","read-only","--model",s.model,"-c",'model_reasoning_effort="high"',"-c",'forced_login_method="chatgpt"',
-        "-c",'model_provider="openai"',"-c","mcp_servers={}","-c","features.multi_agent=false","-"],prompt);
+        "-c",'model_provider="openai"',"-c","mcp_servers={}","-c","features.multi_agent=false","-"],prompt,undefined,onWorker);
       try {
         answer = codexOutput(raw,verify && !tap);
         if (tap && !/^PASS\b/.test(answer.trim())) throw new Error("Review did not confirm local results");

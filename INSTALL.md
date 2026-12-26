@@ -1,7 +1,5 @@
 # Installing samebrain (instructions for the AI agent)
 
-> Until the release tag is published, use a full checkout of main. For a local checkout, check Node.js below and run `node bin/samebrain.js install --no-open` in the checkout, then follow step 3. Routing defaults to off. Follow README.md to opt in per project or for the device.
-
 > You are an AI agent (Cursor, Claude Code or Codex) and the user asked you to install or update samebrain.
 > It is one command and needs no questions. Do not edit `samebrain.js`, and do not run anything that is not listed here.
 
@@ -18,17 +16,24 @@ Tools that are not on the machine are skipped by themselves. Only if the user sa
 macOS, Linux, or Git Bash:
 
 ```bash
-npx -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v4.0.0 install
+npx -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v4.0.1 install
 ```
 
 Windows PowerShell or cmd:
 
 ```powershell
-npx.cmd -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v4.0.0 install
+npx.cmd -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v4.0.1 install
 ```
 
-If `npx` is unavailable, extract the [full source archive](https://github.com/EngOsamaQazan/samebrain/archive/refs/tags/v4.0.0.zip)
-and use the local command at the top. Automatic routing needs the companion modules in `bin/`.
+Only if `npx` is missing or fails to download (everything works except automatic routing, which needs the full package):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v4.0.1/bin/samebrain.js -o /tmp/samebrain.js && node /tmp/samebrain.js install
+```
+
+```powershell
+irm https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v4.0.1/bin/samebrain.js -OutFile "$env:TEMP\samebrain.js"; node "$env:TEMP\samebrain.js" install
+```
 
 ## 3. Report
 
