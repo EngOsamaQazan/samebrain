@@ -1,6 +1,6 @@
 {
   "name": "samebrain",
-  "version": "4.0.1",
+  "version": "4.1.0",
   "description": "One memory for Cursor, Claude Code and Codex: shared sessions, tasks, memory and MCP servers across all three tools, for every project.",
   "license": "MIT",
   "author": "Osama Qazan (https://github.com/EngOsamaQazan)",

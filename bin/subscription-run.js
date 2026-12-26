@@ -1,7 +1,7 @@
 "use strict";
 const {createHash} = require("node:crypto");
 const {limits} = require("./trial-quota");
-const {childEnv, guard, call, checkLimits, claudeOutput} = require("./subscription-runtime");
+const {checkCodexDenials, childEnv, guard, call, checkLimits, claudeOutput} = require("./subscription-runtime");
 
 const win = process.platform === "win32" ? ["-c",'windows.sandbox="elevated"'] : [];
 async function probe(cmd) {
@@ -32,7 +32,7 @@ function claudeArgs(s) {
 }
 function codexArgs(s) {
   return ["--ask-for-approval","never","exec","--ignore-user-config","--ephemeral","--skip-git-repo-check","--json",
-    ...win,"--sandbox",s.stage==="verification"?"read-only":"workspace-write",
+    ...win,"--sandbox",["analysis","verification"].includes(s.stage)?"read-only":"workspace-write",
     "--model",s.model,"-c","model_reasoning_effort="+JSON.stringify(s.effort),
     "-c",'forced_login_method="chatgpt"',"-c",'model_provider="openai"',"-c","mcp_servers={}",
     "-c","features.multi_agent=false","-c","sandbox_workspace_write.network_access=false","-"];
@@ -40,6 +40,7 @@ function codexArgs(s) {
 function readCodex(raw, s, check) {
   const events = raw.trim().split(/\r?\n/).map(l=>JSON.parse(l));
   const items = events.filter(e=>e.type==="item.completed").map(e=>e.item);
+  checkCodexDenials(events);
   const answer = items.filter(i=>i.type==="agent_message").at(-1)?.text;
   if (!answer || !events.some(e=>e.type==="turn.completed") || events.some(e=>e.type==="turn.failed"))
     throw new Error("Incomplete Codex turn");
@@ -147,15 +148,25 @@ function driver({findClaudeBin,codexPrograms,subscriptionLogin,checkCommand}) {
     guard();
     if (checkCommand && !steps.some(s=>s.stage==="verification"))
       throw new Error("A check command requires a verification stage");
-    for (const owner of new Set(steps.map(s=>s.owner))) subscriptionLogin(owner);
+    if (steps.some(s=>s.stage==="device")) throw new Error("Device work is live-session only");
+    function missing(client) {
+      const error = new Error("Native "+client+" CLI missing");
+      error.code="CLIENT_MISSING"; error.client=client;
+      throw error;
+    }
     if (steps.some(s=>s.tool==="claude")) {
       claude = findClaudeBin();
-      if (!claude || /\.(m?js|cmd|bat)$/i.test(claude)) throw new Error("Native Claude Code required");
+      if (!claude) missing("claude");
+      if (/\.(m?js|cmd|bat)$/i.test(claude)) throw new Error("Native Claude Code required");
     }
     if (steps.some(s=>s.tool==="codex")) {
       const program = codexPrograms().next().value;
-      if (program?.length!==1) throw new Error("Native Codex CLI required");
+      if (!program) missing("codex");
+      if (program.length!==1) throw new Error("Native Codex CLI required");
       codex = program[0];
+    }
+    for (const owner of new Set(steps.map(s=>s.owner))) subscriptionLogin(owner);
+    if (steps.some(s=>s.tool==="codex")) {
       checkLimits(await limits(codex,childEnv()));
       await probe(codex);
     }
@@ -169,7 +180,6 @@ function driver({findClaudeBin,codexPrograms,subscriptionLogin,checkCommand}) {
       const raw = await call(claude,claudeArgs(s),prompt,undefined,onWorker);
       answer = claudeOutput(raw,s.model);
       const response = JSON.parse(raw);
-      if (response.permission_denials?.length) throw new Error("A Claude tool was denied");
       receipt = {engine:"claude",model:s.model,turns:response.num_turns};
     } else {
       checkLimits(await limits(codex,childEnv()));

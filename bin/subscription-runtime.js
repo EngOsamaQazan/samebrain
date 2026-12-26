@@ -53,6 +53,19 @@ function call(cmd, args, input, timeout = 1200000, onWorker) {
       timers.forEach(clearTimeout);
       process.off("SIGINT",onSignal); process.off("SIGTERM",onSignal);
       if (!stopped && status === 0) return resolve(text(out));
+      // Some clients exit nonzero even when they provide a structured denial.
+      if (!stopped) {
+        let data;
+        try { data=JSON.parse(text(out)); } catch { /* not a Claude response */ }
+        if (Array.isArray(data?.permission_denials) && data.permission_denials.length)
+          return reject(denied("Claude",data.permission_denials));
+        if (args.includes("--json")) {
+          try { checkCodexDenials(text(out).trim().split(/\r?\n/).map(line=>JSON.parse(line))); }
+          catch (error) { if (error.denial) return reject(error); }
+        }
+        const refusal=text(err).match(/permission denied|approval request failed|denied by policy|user declined/i);
+        if (refusal) return reject(denied("CLI",[{reason:refusal[0]}]));
+      }
       const reason = (text(err) + text(out)).match(/rate limit|usage limit|usage credits|not logged in|authentication|model is not supported|model not found|unknown option|unexpected argument|sandbox setup|quota exceeded|permission denied|provisioning service is unavailable|approval request failed/i);
       reject(new Error("CLI stopped: " + (stopped || reason?.[0] || status)));
     }
@@ -106,11 +119,38 @@ function checkLimits(q) {
       ![q.session, ...(q.weekly === undefined ? [] : [q.weekly])].every(n => Number.isFinite(n) && n >= 0 && n <= 85))
     throw new Error("Codex plan, credits or remaining quota cannot be confirmed for this run");
 }
+// Only fixed labels go into the job record. A denial often contains full input,
+// command lines, paths, identifiers and credentials. Never persist the raw event.
+function denied(engine, entries) {
+  const names = new Set(["Read","Write","Edit","Grep","Glob","Bash","PowerShell","WebFetch","WebSearch","Agent","NotebookEdit","Task","command_execution","apply_patch","file_change","mcp_tool_call"]);
+  const tools = new Set(), reasons = new Set();
+  for (const row of entries) {
+    const name = row?.tool_name || row?.toolName || row?.name || row?.type;
+    tools.add(names.has(name) ? name : typeof name==="string" && name.startsWith("mcp__") ? "MCP" : "unknown");
+    const reason = String(row?.reason?.type || row?.reason || row?.message || "");
+    reasons.add(/user.*(?:reject|deni|declin)|declined by user/i.test(reason) ? "user_declined"
+      : /sandbox/i.test(reason) ? "sandbox" : /policy|rule/i.test(reason) ? "policy"
+      : /approval/i.test(reason) ? "approval_required" : "permission_denied");
+  }
+  const denial = {engine,tools:[...tools],reasons:[...reasons],count:entries.length};
+  const error = new Error(engine+" tool denied: "+denial.tools.join(", ")+" ("+denial.reasons.join(", ")+"). Stop and review permissions.");
+  error.denial=denial;
+  return error;
+}
+function checkCodexDenials(events) {
+  const items = events.filter(e=>e?.type==="item.completed" && e.item).map(e=>e.item);
+  const refused = items.filter(i=>["denied","declined","rejected"].includes(i.status) ||
+    (i.type==="command_execution" && i.exit_code !== 0 && /approval request failed|user declined|permission denied|denied by policy|blocked by sandbox/i.test(i.aggregated_output || "")));
+  for (const e of events) if (["error","turn.failed"].includes(e?.type) && /denied|user declined|approval request failed/i.test(e.message || e.error?.message || ""))
+    refused.push({type:"unknown",reason:e.message || e.error?.message});
+  if (refused.length) throw denied("Codex",refused.map(i=>({type:i.type,reason:i.reason || i.aggregated_output})));
+}
 function claudeOutput(raw, model) {
   const r = JSON.parse(raw);
+  if (Array.isArray(r.permission_denials) && r.permission_denials.length) throw denied("Claude", r.permission_denials);
   if (r.is_error || r.subtype !== "success" || typeof r.result !== "string" ||
       !Object.keys(r.modelUsage || {}).some(k => k === model || k === model + "[1m]"))
     throw new Error("Claude model or successful response unconfirmed");
   return r.result;
 }
-module.exports = {childEnv,guard,call,checkLimits,claudeOutput,nativeClaudeUrl};
+module.exports = {checkCodexDenials,denied,childEnv,guard,call,checkLimits,claudeOutput,nativeClaudeUrl};

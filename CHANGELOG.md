@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1.0
+
+- Session-supplied routing plans, capability checks and opt-in read-only reassignment before work starts.
+- Device requests stay in a separate live ADB handoff. No unattended phone operations.
+- Record permission denials by tool and reason category, stop the job and prevent silent replay.
+
 ## 4.0.1
 
 The first published 4.x release. 4.0.0 was only on `main`, so its install links did not work.

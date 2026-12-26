@@ -3,6 +3,8 @@
 > You are an AI agent (Cursor, Claude Code or Codex) and the user asked you to install or update samebrain.
 > It is one command and needs no questions. Do not edit `samebrain.js`, and do not run anything that is not listed here.
 
+> For a 4.1 development checkout before the release tag exists, use `node bin/samebrain.js install --no-open` from that trusted checkout after the Node.js check. Skip the release downloads in that case.
+
 ## 1. Check Node.js
 
 `node -v` must print 18 or newer. If it does not, offer to install Node.js for the user (Windows: `winget install OpenJS.NodeJS.LTS`, macOS: `brew install node`, or https://nodejs.org) and wait for a yes.
@@ -16,23 +18,23 @@ Tools that are not on the machine are skipped by themselves. Only if the user sa
 macOS, Linux, or Git Bash:
 
 ```bash
-npx -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v4.0.1 install
+npx -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v4.1.0 install
 ```
 
 Windows PowerShell or cmd:
 
 ```powershell
-npx.cmd -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v4.0.1 install
+npx.cmd -y https://codeload.github.com/EngOsamaQazan/samebrain/tar.gz/refs/tags/v4.1.0 install
 ```
 
 Only if `npx` is missing or fails to download (everything works except automatic routing, which needs the full package):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v4.0.1/bin/samebrain.js -o /tmp/samebrain.js && node /tmp/samebrain.js install
+curl -fsSL https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v4.1.0/bin/samebrain.js -o /tmp/samebrain.js && node /tmp/samebrain.js install
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v4.0.1/bin/samebrain.js -OutFile "$env:TEMP\samebrain.js"; node "$env:TEMP\samebrain.js" install
+irm https://raw.githubusercontent.com/EngOsamaQazan/samebrain/v4.1.0/bin/samebrain.js -OutFile "$env:TEMP\samebrain.js"; node "$env:TEMP\samebrain.js" install
 ```
 
 ## 3. Report

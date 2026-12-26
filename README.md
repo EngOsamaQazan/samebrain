@@ -6,6 +6,8 @@ Start a task in Cursor, continue it in Claude Code, finish it in Codex. Each too
 
 ## Install
 
+For a pre-release checkout, preview with `node bin/samebrain.js route --dry-run --stdin --plan device:astra` from the repository root. The instructions below follow the main release.
+
 Paste this into Cursor, Claude Code or Codex:
 
 ```text
@@ -47,7 +49,58 @@ samebrain route --dry-run "Analyze dependencies, implement the API, design a fro
 samebrain route --dry-run "حلّل المشروع، طوّر API للفواتير وصمّم واجهة ثم شغّل الاختبارات"
 ```
 
-The local Arabic/English keyword rules map analysis and review to Fable 5.2, implementation and general work to Opus 5.6, and UI and terminal tasks to GPT-6.3 Astra. Every worker receives the original request, its assigned scope and previous results. Preview ambiguous wording, especially negations. A route is a suggestion, not permission to go beyond the request.
+### Session planning in 4.1
+
+With routing enabled, the coordinator in the current turn chooses the necessary stages
+and owners. It submits a compact plan along with the sanitized request. There is no
+additional planning turn, SDK or API key. A shell cannot see an open chat. Omitting
+`--plan` uses the local Arabic/English rules. The `planner` field records how the
+decision arrived, without authenticating who authored the plan.
+
+```sh
+printf '%s' 'Analyze dependencies, build the API and UI, run tests' |
+  samebrain route --dry-run --stdin --plan analysis:fable,implementation:opus,frontend:astra,verification:astra
+printf '%s' 'افحص حالة البطارية على الهاتف المتصل عبر ADB فقط' |
+  samebrain route --dry-run --stdin --plan device:astra
+```
+
+Use only relevant stages. Put analysis first and verification last when present.
+Analysis can go to Fable, Opus or Astra. Implementation and standalone general
+work use Opus or Fable. UI and verification use Astra. An incompatible owner
+is corrected in the plan and flagged as `incompatible_tools`. A stage cannot
+supply its own shell, model ID, scope or permission flags. Each worker receives
+the original constraints. Always check ambiguous plans and negations.
+
+In automatic mode, `analysis:fable+astra` allows Astra to cover read-only analysis
+if the Claude executable is missing before work starts. Both owners must be
+included and no later stage can require the missing client. The runner checks
+the replacement again. A denial, quota issue, login failure or sandbox error
+never triggers this fallback. Inspect `jobs ID` when `stop` is true or the CLI
+prints `SAMEBRAIN_STOP`. Do not take over directly. Permission denials store
+fixed tool and reason labels where available. After user review, remove a denied
+job only if appropriate and submit a fresh authorized request. Retry is blocked.
+
+### Android devices
+
+Physical device work is a standalone live handoff, including under `--auto`.
+Preview does no I/O with ADB. Submission checks the Astra allowlist and looks
+for ADB in the SDK or PATH. A missing dependency parks the job. A ready
+handoff shows `handoff: "live_codex"`. Only an existing authorized Astra session
+in this checkout should use `samebrain worker --job ID`. The claim checks login
+and runs only `adb devices`, requiring exactly one ready target. Resolve a failed
+probe before explicitly requeuing with `samebrain jobs retry ID`.
+
+The host agent must verify the device, app, SIM and user authorization before
+acting. Keep inspection read-only where requested. Stop on ambiguity, changed
+targets or missing permissions. Never delete data, uninstall apps, change
+authentication or elevate permissions. Report verified results from the same session
+with `samebrain finish ID 1 --stdin`, use `--failed --stdin` for incomplete work or
+`--denied` alone for a permission refusal. Omit identifiers and raw logs.
+Samebrain does not operate the phone or independently verify the worker's report.
+
+Planning uses the current session's allowance. Real worker turns consume their
+respective subscriptions. Leave paid extras and automatic credit purchases off.
+Login status alone cannot establish that a provider will charge zero.
 
 ### Automatic runs in a trusted workspace
 
@@ -98,7 +151,7 @@ samebrain router
 
 Start a fresh Codex, Claude Code or Cursor agent session. The session hook and
 managed instructions ask the coordinating agent to submit each sanitized work
-request once with `route --stdin`. The clients retain control of tool approvals.
+request once with `route --stdin --plan …`. The clients retain control of tool approvals.
 This does not intercept raw messages. Questions, router administration, worker
 prompts and requests excluded from delegation stay with the original agent.
 The initiating client still uses its own plan. Check its extra usage settings too.
@@ -118,7 +171,7 @@ inside the repository can be blocked by the read-only verification sandbox.
 
 Use `samebrain jobs ID` to inspect timestamps, reports and command receipts.
 A job that fails, is interrupted or does not pass its preflight is parked with the
-reason, and later requests continue. Inspect the workspace, then run
+reason, and later requests continue. For recoverable project failures only, inspect the workspace and run
 `samebrain run --included-only --job ID` to resume it. There is no automatic retry. Disabling automatic mode stops
 new automatic claims and does not kill an in-flight command.
 

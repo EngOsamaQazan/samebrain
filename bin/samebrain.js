@@ -15,7 +15,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 
-const VERSION = "4.0.1";
+const VERSION = "4.1.0";
 const IS_WIN = process.platform === "win32";
 const HOME = os.homedir();
 const HUB = process.env.SAMEBRAIN_HOME || path.join(HOME, ".samebrain");
@@ -1330,7 +1330,14 @@ const RULE_4_0_0 = {
   ar: `**توزيع العمل في Samebrain** عند كل طلب تنفيذ مباشر من المستخدم، إذا أكّد سياق بدء الجلسة تفعيل التوزيع التلقائي أو أعاد \`${CMD} router\` القيمة auto=true، مرّر طلباً منقحاً مرة واحدة عبر الإدخال القياسي إلى \`${CMD} route --stdin\` من مجلد المشروع وانتظر النتيجة قبل أي تعديل. أبقِ القيود وأزل الأسرار والبيانات الخاصة. تحقّق من حالة المهمة قبل إعلان النجاح. إذا توقفت افحص \`${CMD} jobs\` ولا تكررها أو تتحول إلى دفع إضافي. استثنِ الأسئلة وأوامر إدارة Samebrain ومراحل العمال والطلبات التي يمنع المستخدم تفويضها. لا تتجاوز صلاحيات المستخدم أو الأداة.`,
   en: `**Samebrain routing** For each direct user work request, if session startup confirms automatic routing is active or \`${CMD} router\` reports auto=true, send a sanitized task once on standard input to \`${CMD} route --stdin\` in the project and wait before editing. Preserve constraints and omit secrets and private data. Check job status before claiming success. If blocked, inspect \`${CMD} jobs\` instead of resubmitting or switching billing. Exclude questions, Samebrain administration, worker stages and requests the user excludes from delegation. Preserve all tool and user permission limits.`,
 };
-const coordinatorRule = (lang) => RULE_4_0_0[lang === "ar" ? "ar" : "en"];
+function coordinatorRule(lang) {
+  const plan = "analysis:fable,implementation:opus,frontend:astra,verification:astra";
+  const usage = CMD+" route --stdin --plan "+plan;
+  return lang === "ar"
+    ? "**توزيع العمل في Samebrain** إذا ظهر SAMEBRAIN_AUTO أو auto=true، افهم طلب التنفيذ بنفسك في الدور الحالي. لا تستدع نموذجا أو API للتخطيط. خطط مرة واحدة قبل العمل، ومرر النص المنقح وقيوده على stdin. مثال: "+usage+". اختر المراحل المطلوبة فقط. يمكن تحديد analysis:fable+astra عند السماح بكليهما كبديل عند غياب برنامج Claude فقط. للمراجعة فقط analysis:fable وللأعمال العامة general:opus. للأوامر المحلية verification:astra. للتحكم الفعلي بالهاتف استخدم device:astra وحدها. استثن الأسئلة وإدارة Samebrain والعمال وما منع المستخدم تفويضه. تحقق من jobs ID. عند الإيقاف أو رفض أداة أو فشل أو انقطاع أعرض السبب وتوقف، ولا تنفذ بنفسك أو تغير الصلاحيات أو الفوترة أو تعيد الإرسال. فقط عند handoff=live_codex يمكن لجلسة Astra المخولة استلام المهمة عبر worker --job ID ثم الإبلاغ عبر finish. لا تدع النجاح قبل done."
+    : "**Samebrain routing** When SAMEBRAIN_AUTO or auto=true, interpret direct user work in this turn yourself. No planner calls or API keys. Submit once before work. Send sanitized text with constraints on stdin. Example: "+usage+". Omit unnecessary stages. With both clients approved, analysis:fable+astra allows a backup only if the Claude CLI is missing. Use analysis:fable for reviews, general:opus for general project work, verification:astra for local commands, device:astra alone for physical phone control. Exclude questions, Samebrain administration, workers and requests excluded by the user. Check jobs ID. On a stop, denial, error or interruption report the reason and stop. Never take over silently, change permissions or billing, or resubmit. Only handoff=live_codex permits an authorized live Astra session to claim via worker --job ID and report via finish. Only done means complete.";
+}
+
 // A fallback for Cursor clients that don't attach sessionStart context.
 // Never overwrite a user's rule or remove a modified copy. The last line signs the text
 // before it, so any release recognizes a file that Samebrain wrote and nobody edited.
@@ -1340,7 +1347,7 @@ function cursorRoutingRule(lang, remove = false) {
   const render = l => { const text = page(coordinatorRule(l)); return text + "<!-- samebrain:rule " + hash(text) + " -->\n"; };
   const ours = old => {
     const signed = /^([\s\S]*\n)<!-- samebrain:rule ([0-9a-f]+) -->\n?$/.exec(old);
-    return signed ? hash(signed[1]) === signed[2] : Object.values(RULE_4_0_0).some(rule => page(rule) === old);
+    return signed ? hash(signed[1]) === signed[2] : [...Object.values(RULE_4_0_0),coordinatorRule("en"),coordinatorRule("ar")].some(rule => page(rule) === old);
   };
   if (exists(file)) {
     if (!fs.lstatSync(file).isFile() || !ours(readText(file).replace(/\r\n/g, "\n")))
@@ -1413,7 +1420,7 @@ function skillMd() {
     "| `where` | this project's store paths (tasks, session log, memory) |",
     "| `context` | what was injected at session start |",
     "| `router` / `router --global` | effective routing in this project or device defaults |",
-    "| `route --stdin` / `jobs ID` | submit a sanitized implementation request once and inspect results |",
+    "| `route --stdin --plan STAGES` / `jobs ID` | plan in this turn using the installed session rule, preserve constraints and stop if blocked |",
     "| `router off` / `router inherit` | pause this project or restore device defaults |",
     "| `status` | every project: active task and last session |",
     "| `recall [words]` | search memory, session logs and captured replies of every project |",
@@ -2099,7 +2106,7 @@ const ROUTE_STAGES = [
     /حلل|تحليل|افهم|تتبع|معماري|راجع|مراجع[هة]|دقق|تدقيق|اعتمادي|استكشف/),
     "Inspect the existing code and dependencies. Return findings and constraints without editing."],
   ["implementation", "opus", routeWords(/back[ -]?end|functions?|business logic|api|database|db|sql|postgres(?:ql)?|prisma|schema|migration[s]?|server|refactor\w*|accounting|ledger|kernel|firmware|blender|modeling|modelling|node(?:\.js)?/,
-    /باك[ -]?اند|دال[هةت]|دوال|منطق حساب|خلفي[هة]|قواعد البيانات|قاعد[هة] البيانات|[ال]لخادم|محاسب|[ال]لقيود|[ال]لارصد|كيرنل|[ال]لروم|مجسم|نمذج|هيكل[هة]|استعلام/),
+    /باك[ -]?اند|دال[هةت]|دوال|منطق حساب|(?<!في ال)خلفي[هة]|قواعد البيانات|قاعد[هة] البيانات|[ال]لخادم|محاسب|[ال]لقيود|[ال]لارصد|كيرنل|[ال]لروم|مجسم|نمذج|هيكل[هة]|استعلام/),
     "Implement the requested core changes, data layer or modeling work. Leave assigned UI and verification to their owners."],
   ["frontend", "astra", routeWords(/front[ -]?end|ui|ux|css|html|react|vue|tailwind|dashboard|landing page|reports? page|web design|website|animation|video/,
     // واجه alone also means "faced" (واجهت مشكلة), so ask for a form of the noun
@@ -2131,7 +2138,7 @@ const { NEGATED, FROZEN } = (() => {
   const nothing = String.raw`\b(?:change|modify|edit|touch|update|write|fix)\s+nothing\b`;
   const arNot = AR_START + String.raw`[وف]?(?:لا(?:\s+|(?=ت))|(?:الا|لم|لن|ما|بدون|بلا|دون|عدم|بغير|من\s+غير|من\s+دون)\s+)(?:(?:اي|باي|ان|اجراء|باجراء|عمل|بعمل|تعمل|تقم|تقوم|القيام|تجر|تجري|اريد|نريد|يتم|يسمح|يجوز|يلزم|داعي|حاج[هة]|اضافي[هة]?)\s+)*`;
   const arStem = "(?:عدل|غير|ضيف|ضف|نش[ئاي]|كتب|طور|صلح|بن|نفذ|طبق|ربط|لمس|مس|حذف|مسح|شغل|ختبر|صمم|حرر|بدل)";
-  const arNoun = "(?:ال|بال|لل|[بل])?(?:تعديل|تغيير|اضاف|انشاء|كتاب|تطوير|اصلاح|بناء|تنفيذ|تطبيق|لمس|مساس|حذف|مسح|تشغيل|اختبار|تصميم|تحرير|تبديل)";
+  const arNoun = "(?:ال|بال|لل|[بل])?(?:تعديل|تغيير|اضاف|انشاء|كتاب|تطوير|اصلاح|بناء|تنفيذ|تطبيق(?!ات)|لمس|مساس|حذف|مسح|تشغيل|اختبار|تصميم|تحرير|تبديل)";
   const arVerb = String.raw`(?:[تين]${arStem}|${arNoun})[ء-ي]*`;
   // Remove the verb only. Its object still tells which stage a remaining change belongs to.
   const negated = String.raw`\b${not}${fill}\s+${verb}(?:(?:\s*,\s*${verb})*(?:\s+(?!(?:but|and|then|just|only|instead)\b)[\w'-]+){0,4}?\s*,?\s+n?or${fill}\s+${verb})*|` +
@@ -2152,7 +2159,98 @@ const { NEGATED, FROZEN } = (() => {
     String.raw`${arNot}(?:[تن]${arStem}|${arNoun})[ء-ي]*${AR_END}(?:${arBare}|${arAll})`,
   ].join("|")) };
 })();
+// A session supplies decisions, never executable commands or permission grants.
+// Even legacy clients must not send physical device requests to a repository worker.
+function isDeviceTask(request) {
+  const text = request.toLowerCase().normalize("NFKC").replace(/[\u0640\u064b-\u065f\u0670]/g, "").replace(/[إأآٱ]/g,"ا");
+  const adb = /\badb(?:\.exe)?\b|android debug bridge/.test(text);
+  const phone = /هاتف|تلفون|جوال|موبايل|\b(?:android|phone|tablet)\b/.test(text);
+  const target = /\b(?:connected|attached|esim|slot|force-stop|pm |am |notification[s]?|battery)\b|متصل|شريح|اشعار|بطاري|ايقاف تطبيق|اوقف تطبيق|عطل|\bcom\.[a-z]+\./.test(text);
+  const direct = /\b(?:connected|attached|my phone|my tablet|force-stop|disable|stop|restrict|reboot)\b|متصل|هاتفي|تلفوني|جهازي|عطل|اوقف|قيد|على الهاتف/.test(text);
+  return (adb && (target || /\badb\s+(?:devices|shell|get-state|install|push|pull|reboot)\b|عبر\s+adb|باستخدام\s+adb/.test(text))) ||
+    (phone && target && direct);
+}
+const DEVICE_SCOPE = "Use the existing approved Codex session only. Confirm the intended device and targets before any action. Preserve all user limits. Stop on denial, ambiguity or unsupported operations. Never delete data, uninstall apps, modify authentication data or expand permissions. Verify each outcome and report omissions.";
+const PLAN_ROLES = {
+  analysis: ["fable","opus","astra"], implementation: ["opus","fable"],
+  frontend: ["astra"], verification: ["astra"], general: ["opus","fable"], device: ["astra"],
+};
+const PLAN_NEEDS = {analysis:"read", implementation:"edit", frontend:"ui", verification:"shell", general:"edit", device:"adb"};
+function sessionPlan(request, spec) {
+  if (spec === undefined) return routePlan(request);
+  if (typeof spec !== "string" || !spec || spec.length > 160) throw new UsageError("invalid session plan");
+  const seen = new Set(), parts = spec.split(",");
+  const stages = parts.map((part, i) => {
+    const match = /^([a-z]+):(astra|opus|fable)(?:\+(astra|opus|fable))?$/.exec(part);
+    if (!match || match[0] !== part || !Object.hasOwn(PLAN_ROLES,match[1]) || seen.has(match[1]))
+      throw new UsageError("invalid or duplicate session stage");
+    const [,stage,proposed,alternate] = match, allowed = PLAN_ROLES[stage];
+    seen.add(stage);
+    if ((["general","device"].includes(stage) && parts.length !== 1) ||
+        (stage === "analysis" && i !== 0) || (stage === "verification" && i !== parts.length-1))
+      throw new UsageError("invalid session stage order");
+    if (alternate && (stage !== "analysis" || alternate === proposed || ROUTE_MODELS[alternate].tool === ROUTE_MODELS[proposed].tool))
+      throw new UsageError("only read-only analysis supports an alternate client");
+    const owner = allowed.includes(proposed) ? proposed : allowed[0];
+    const scope = stage === "device" ? DEVICE_SCOPE : ROUTE_STAGES.find(x=>x[0]===stage)?.[3] || "Handle only the requested project work.";
+    return {step:i+1, stage, owner, ...ROUTE_MODELS[owner], effort:"high", scope, state:"queued",
+      needs:PLAN_NEEDS[stage], ...(alternate ? {alternate} : {}),
+      ...(owner===proposed ? {} : {reroute:{from:proposed,reason:"incompatible_tools"}})};
+  });
+  if (seen.has("device")) return stages;
+  if (isDeviceTask(request)) throw new UsageError("device work requires device:astra alone, stop and inspect the request");
+  // Session intent can narrow a review. It cannot turn a read-only instruction into edits.
+  const local = routePlan(request);
+  if (local.every(s=>["analysis","verification"].includes(s.stage)) &&
+      stages.some(s=>!["analysis","verification"].includes(s.stage)))
+    throw new UsageError("a session plan cannot turn a read-only request into an edit");
+  return stages;
+}
+function jobPlan(job) {
+  const steps = sessionPlan(job.request,job.plan);
+  if (job.reassigned) {
+    const s = steps[0];
+    if (!s.alternate || s.alternate !== job.reassigned) throw new Error("invalid saved reassignment");
+    s.reroute = {from:s.owner,reason:"client_missing"};
+    s.owner = s.alternate; Object.assign(s,ROUTE_MODELS[s.owner]); delete s.alternate;
+  }
+  return steps;
+}
+// Resolve only an installed executable, never a command string or a project-relative wrapper.
+function adbPath(ws) {
+  const dirs = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT]
+    .filter(Boolean).map(d=>path.join(d,"platform-tools"))
+    .concat((process.env.PATH || "").split(path.delimiter));
+  for (const dir of dirs.filter(path.isAbsolute)) {
+    const exe = path.join(dir, IS_WIN ? "adb.exe" : "adb");
+    try {
+      if (!fs.statSync(exe).isFile()) continue;
+      fs.accessSync(exe,fs.constants.X_OK);
+      if (!norm(exe).startsWith(norm(ws)+"/") && !norm(dir).startsWith(norm(ws)+"/")) return real(exe);
+    } catch { /* not installed here */ }
+  }
+  return null;
+}
+function adbStatus(output) {
+  const lines = output.trim().split(/\r?\n/);
+  if (lines.shift()?.trim() !== "List of devices attached") return "adb_response_unknown";
+  const devices = lines.filter(l=>l.trim());
+  if (devices.length !== 1) return devices.length ? "multiple_devices" : "no_device";
+  if (/\sunauthorized\s*$/.test(devices[0])) return "device_unauthorized";
+  return /^\S+\s+device\s*$/.test(devices[0]) ? "ready" : "device_unavailable";
+}
+function checkDevice(ws) {
+  const exe = adbPath(ws);
+  if (!exe) throw new Error("adb_missing");
+  if (process.env.ADB_SERVER_SOCKET || process.env.ANDROID_ADB_SERVER_ADDRESS || process.env.ANDROID_ADB_SERVER_PORT || process.env.ANDROID_SERIAL)
+    throw new Error("ambiguous ADB target or server override");
+  const r = spawnSync(exe,["devices"],{cwd:HOME,encoding:"utf8",timeout:5000,windowsHide:true,maxBuffer:65536});
+  const status = r.status===0 ? adbStatus(r.stdout) : "adb_probe_failed";
+  if (status !== "ready") throw new Error(status);
+}
+
 function routePlan(request) {
+  if (isDeviceTask(request)) return sessionPlan(request,"device:astra");
   // غيّر is a verb only with its shadda. Without it the word is "other than", so read it before the marks go.
   const text = request.toLowerCase().normalize("NFKC").replace(/(?<![\u0621-\u064a])([وف]?[تن]?)غي[\u064b-\u0650\u0652]*\u0651[\u064b-\u0652]*ر/g, "$1عدل").replace(/[\u0640\u064b-\u065f\u0670]/g, "").replace(/[إأآٱ]/g, "ا");
   const left = text.replace(NEGATED, " "), verbs = left.replace(CHANGE_NOUNS, " ");
@@ -2239,6 +2337,14 @@ function routeRead(file) {
         [j.runner, ...j.steps.flatMap((s) => [s?.runner, s?.worker])].every((p) => p === undefined || (Number.isSafeInteger(p) && p > 0)) &&
         j.steps.every((s) => s && Object.hasOwn(ROUTE_MODELS, s.owner) && ["queued", "running", "done", "failed"].includes(s.state))))
     throw new Error("invalid router state, refusing to overwrite");
+  // Older jobs lack a structured denial. Preserve the stop without guessing which tool was refused.
+  for (const job of data.jobs) {
+    const step = pendingStep(job);
+    if (step?.state==="failed" && !step.denial && step.result==="A Claude tool was denied") {
+      step.denial={engine:"Claude",tools:["unknown"],reasons:["permission_denied"]};
+      job.parked=true;
+    }
+  }
   return data;
 }
 function routeChange(file, update) {
@@ -2275,7 +2381,12 @@ const currentJob = (data) => data.jobs.find(activeJob) || data.jobs.find((j) => 
 function jobView(job, included) {
   const next = pendingStep(job);
   const state = !next ? "done" : next.state === "queued" && !included.includes(next.owner) ? "blocked" : next.state;
-  return { id: job.id, state, parked: job.parked === true, next: next?.owner || null, steps: job.steps.map(({ session, ...step }) => step) };
+  const handoff = next?.stage === "device" && next.state === "queued" && job.parked && !next.result && state !== "blocked";
+  return { id: job.id, state: next?.stage === "device" && next.result && next.state === "queued" ? "blocked" : state,
+    planner:job.plan ? "session" : "local", ...(job.plan ? {plan:job.plan} : {}),
+    ...(handoff ? {handoff:"live_codex", hint:"Authorized Astra session only: samebrain worker --job "+job.id} : {}),
+    ...(next && (job.parked || state==="blocked") && !handoff ? {stop:true,action:"Report the blocker. No direct execution, automatic retry or permission changes."} : {}),
+    parked: job.parked === true, next: next?.owner || null, steps: job.steps.map(({ session, ...step }) => step) };
 }
 function busyError(j) {
   const s = pendingStep(j);
@@ -2286,7 +2397,7 @@ function busyError(j) {
 }
 function requeue(step) {
   step.state = "queued";
-  for (const k of ["session", "result", "receipt", "startedAt", "finishedAt", "runner", "worker"]) delete step[k];
+  for (const k of ["session", "result", "receipt", "denial", "startedAt", "finishedAt", "runner", "worker"]) delete step[k];
 }
 function endStep(step, state, result) {
   for (const k of ["session", "runner", "worker"]) delete step[k];
@@ -2324,8 +2435,8 @@ function routeContext(ws, lang) {
   if (!data.included.length) return "Samebrain router paused. " + info;
   if (data.auto) return "SAMEBRAIN_AUTO " + (lang === "ar" ? "التوزيع التلقائي مفعّل" : "Automatic routing active") + " " + info + "\n" + coordinatorRule(lang);
   return (lang === "ar"
-    ? "توجيه Samebrain مفعّل. وزّع طلبات التنفيذ الجديدة تلقائياً مرة واحدة عبر samebrain route --stdin بنص منقّح. راقب النتيجة عبر samebrain jobs ID --wait 60 وميّز الانتظار عن الإنجاز. لا توزّع الأسئلة أو مهام العامل. إن طلب المستخدم تشغيلك كعامل على الاشتراك فقط، استخدم samebrain worker --wait 60 ثم نفّذ مرحلتك فقط وأبلغ بالنتيجة عبر samebrain finish. لا تفعّل أرصدة أو مفاتيح مدفوعة."
-    : "Samebrain routing enabled. Automatically queue each new implementation request once with samebrain route --stdin using sanitized text. Check samebrain jobs ID --wait 60 and report whether work actually finished. Do not route questions or requeue worker tasks. Only when asked to act as a subscription worker, use samebrain worker --wait 60, do only the assigned stage and report via samebrain finish. Never enable credits or API billing.") + " " + info;
+    ? "توجيه Samebrain مفعّل. وزّع طلبات التنفيذ الجديدة تلقائياً مرة واحدة عبر samebrain route --stdin --plan مع المراحل التي تختارها في الجلسة مثل analysis:fable أو device:astra للهاتف. توقف عند أي رفض ولا تتجاوز الطابور. راقب النتيجة عبر samebrain jobs ID --wait 60 وميّز الانتظار عن الإنجاز. لا توزّع الأسئلة أو مهام العامل. إن طلب المستخدم تشغيلك كعامل على الاشتراك فقط، استخدم samebrain worker --wait 60 ثم نفّذ مرحلتك فقط وأبلغ بالنتيجة عبر samebrain finish. لا تفعّل أرصدة أو مفاتيح مدفوعة."
+    : "Samebrain routing enabled. Automatically queue each new implementation request once with samebrain route --stdin --plan with the stages you choose in this turn, e.g. analysis:fable or device:astra for phones. Report blockers and stop, never bypass the queue. Check samebrain jobs ID --wait 60 and report whether work actually finished. Do not route questions or requeue worker tasks. Only when asked to act as a subscription worker, use samebrain worker --wait 60, do only the assigned stage and report via samebrain finish. Never enable credits or API billing.") + " " + info;
 }
 // Login checks identify the account mechanism, not the remaining allowance. Only local
 // status commands are allowed below. Project text, results and tokens never enter argv.
@@ -2374,6 +2485,32 @@ function routeDeadline(seconds) {
     throw new UsageError("--wait must be 0 to 300 seconds");
   return Date.now() + Number(seconds) * 1000;
 }
+// Never give a physical device to an unattended CLI, including on retry or upgrade.
+function claimDevice(file, ws, id) {
+  const {owner, session} = routeWorker(ws);
+  function eligible(data) {
+    const job=data.jobs.find(j=>j.id===id), step=job && pendingStep(job);
+    if (owner!=="astra" || !data.included.includes(owner) || !job?.parked || job.steps.length!==1 ||
+        step?.stage!=="device" || step.owner!==owner || step.state!=="queued" || step.denial || step.result ||
+        jobPlan(job)[0].stage!=="device" || currentJob(data))
+      throw new Error("no eligible device handoff or checkout busy");
+    return job;
+  }
+  eligible(routeRead(file));
+  subscriptionLogin(owner);
+  try { checkDevice(ws); } catch (e) {
+    routeChange(file,data=>{ eligible(data).steps[0].result=e.message; return true; });
+    throw e;
+  }
+  return routeChange(file,data=>{
+    const job=eligible(data), step=job.steps[0];
+    if (routeWorker(ws).session!==session) throw new Error("session changed");
+    delete job.parked; delete step.result;
+    Object.assign(step,{state:"running",session,startedAt:new Date().toISOString()});
+    return {id,step:1,owner,request:job.request,scope:DEVICE_SCOPE,
+      instructions:"Report outcomes via samebrain finish "+id+" 1 --stdin. Use --failed for incomplete work. On permission denial use finish "+id+" 1 --denied alone. Do not include device IDs, raw logs or sensitive data."};
+  });
+}
 function routeTake(file, ws, seconds) {
   const end = routeDeadline(seconds);
   const { owner, session } = routeWorker(ws);
@@ -2382,6 +2519,7 @@ function routeTake(file, ws, seconds) {
     if (!data.included.includes(owner)) throw new Error("model not enabled for included use, task remains queued");
     const job = currentJob(data), step = job && pendingStep(job);
     if (step && step.owner === owner && step.state === "queued" && !activeJob(job)) {
+      if (step.stage==="device" || isDeviceTask(job.request)) throw new Error("device work needs an explicit live handoff");
       subscriptionLogin(owner);
       return routeChange(file, (latest) => {
         const j = currentJob(latest), s = j && pendingStep(j);
@@ -2405,13 +2543,14 @@ function cmdRouter(cmd, flags, pos) {
     return routeText(flags.stdin ? fs.readFileSync(0, "utf8") : args.join(" "), max);
   }
   function planned(request) {
-    const steps = routePlan(request);
-    if (flags.check === undefined) return { steps };
+    const steps = sessionPlan(request,flags.plan);
+    const intent = flags.plan === undefined ? {} : {plan:flags.plan};
+    if (flags.check === undefined) return { steps, ...intent };
     const check = routeText(flags.check, 500);
     if (!steps.some((s) => s.stage === "verification")) throw new UsageError("include verification in the request for --check");
-    return { steps, check };
+    return { steps, check, ...intent };
   }
-  if (cmd === "route" && flags["dry-run"]) return { preview: true, ...planned(textArg(pos, 8000)) };
+  if (cmd === "route" && flags["dry-run"]) return { preview: true, planner:flags.plan ? "session" : "local", ...planned(textArg(pos, 8000)) };
   const ws = commandProject(process.cwd());
   if (!ws && !flags.global) throw new UsageError("run in a project directory");
   const file = flags.global ? ROUTER_DEFAULTS : routePath(ws);
@@ -2421,6 +2560,19 @@ function cmdRouter(cmd, flags, pos) {
       const auto = flags.run || data.auto === true, plan = planned(request);
       reapJobs(data);
       const previous = data.jobs.find((j) => j.request === request && pendingStep(j)), step = previous && pendingStep(previous);
+      if (previous && (previous.plan !== flags.plan || step.denial))
+        return { ...jobView(previous,data.included),handoff:undefined,duplicate:true,stop:true,hint:"Inspect the existing job. Do not change its plan or bypass a denial." };
+      if (plan.steps[0].stage==="device") {
+        if (previous && (step.state!=="queued" || step.stage!=="device"))
+          return {...jobView(previous,data.included),duplicate:true,stop:true};
+        const job=previous || {id:crypto.randomUUID(), request, ...plan};
+        if (!previous) data.jobs.push(job);
+        job.parked=true;
+        const reason=!data.included.includes("astra") ? "astra_excluded" : !adbPath(ws) ? "adb_missing" : null;
+        if (reason && (!job.steps[0].result || ["astra_excluded","adb_missing"].includes(job.steps[0].result))) job.steps[0].result=reason;
+        else if (["astra_excluded","adb_missing"].includes(job.steps[0].result)) delete job.steps[0].result;
+        return {...jobView(job,data.included),liveOnly:true};
+      }
       const resume = previous?.parked && step.state === "queued";
       if (previous && !resume) return { ...jobView(previous, data.included), duplicate: true,
         ...(step.state === "failed" ? { hint: "this stage failed: check the files, then samebrain jobs retry " + previous.id }
@@ -2454,6 +2606,10 @@ function cmdRouter(cmd, flags, pos) {
       return { included: data.included, auto: data.auto };
     });
   }
+  if (cmd === "worker" && !pos.length && flags.job !== undefined) {
+    if (flags.wait !== undefined) throw new UsageError("use --job without --wait");
+    return claimDevice(file,ws,flags.job);
+  }
   if (cmd === "worker" && !pos.length) return routeTake(file, ws, flags.wait ?? "0");
   if (cmd === "jobs" && !flags.stopped && pos.length <= 1) {
     if (!pos.length && flags.wait === undefined) {
@@ -2484,18 +2640,30 @@ function cmdRouter(cmd, flags, pos) {
         return { removed: job.id };
       }
       if (!step || (step.state === "queued" && !job.parked)) throw new Error("no failed or interrupted step");
+      if (step.denial) throw new Error("permission denial requires user review, no automatic reassignment");
       requeue(step); delete job.parked; delete job.runner;
+      if (step.stage==="device") {
+        job.parked=true;
+        if (!data.included.includes("astra")) step.result="astra_excluded";
+        else if (!adbPath(ws)) step.result="adb_missing";
+      }
       return jobView(job, data.included);
     });
   }
   if (cmd === "finish" && pos.length >= 2) {
-    const result = textArg(pos.slice(2), 4000);
+    if (flags.denied && (flags.failed || flags.stdin || pos.length!==2)) throw new UsageError("use --denied alone");
+    const result = flags.denied ? "Permission denied by live session. Stop and review permissions." : textArg(pos.slice(2), 4000);
     const { owner, session } = routeWorker(ws);
     return routeChange(file, (data) => {
       const job = currentJob(data), step = job && pendingStep(job);
       if (job?.id !== pos[0] || String(step?.step) !== pos[1] || step?.state !== "running" ||
           step.owner !== owner || step.session !== session) throw new Error("no matching assignment for this session");
-      step.result = result; step.state = flags.failed ? "failed" : "done"; delete step.session;
+      if (flags.denied) {
+        step.denial={engine:step.tool,tools:[step.stage==="device" ? "adb" : "unknown"],reasons:["permission_denied"],count:1};
+        job.parked=true;
+      }
+      endStep(step,flags.failed || flags.denied ? "failed" : "done",result);
+      if (flags.failed && step.stage==="device") job.parked=true;
       return jobView(job, data.included);
     });
   }
@@ -2515,6 +2683,8 @@ async function runJob(id, check, perform, options = {}) {
     reapJobs(data);
     const j = find(data), step = j && pendingStep(j), mine = j?.runner === process.pid;
     if (!step) throw new Error(j ? "job " + id + " is already done" : "unknown job");
+    if (jobPlan(j).some(s=>s.stage==="device") || step.stage==="device") throw new Error("device work requires a live, authorized session");
+    if (step.denial) throw new Error("permission denial requires user review, no automatic retry");
     if (!mine && activeJob(j)) throw busyError(j);
     delete j.parked;
     const other = otherActive(data) || (!mine && currentJob(data));
@@ -2524,20 +2694,20 @@ async function runJob(id, check, perform, options = {}) {
       requeue(step);
     }
     // Nothing has run yet, so a plan made by an earlier release can still be replaced.
-    if (j.steps.every((s) => s.state === "queued")) j.steps = routePlan(j.request);
+    if (j.steps.every((s) => s.state === "queued")) j.steps = jobPlan(j);
     j.runner = process.pid;
     return j;
   });
   let key;
   try {
-    const plan = routePlan(original.request), start = original.steps.indexOf(pendingStep(original));
+    const plan = jobPlan(original), start = original.steps.indexOf(pendingStep(original));
     const validate = (data, index) => {
       if (options.auto && (data.auto !== true || !plan.slice(index).every(s=>data.included.includes(s.owner))))
         throw new Error("automatic routing disabled or model excluded");
       const j = find(data);
-      if (!j || j.parked || j.runner !== process.pid || j.request !== original.request || j.check !== original.check || j.steps.length !== plan.length ||
+      if (!j || j.parked || j.runner !== process.pid || j.request !== original.request || j.check !== original.check || j.plan !== original.plan || j.reassigned !== original.reassigned || j.steps.length !== plan.length ||
           pendingStep(j) !== j.steps[index] || j.steps[index].state !== "queued" ||
-          !plan.every((s, i) => ["step","owner","model","stage","effort","tool"].every(k => s[k] === j.steps[i][k])))
+          !plan.every((s, i) => ["step","owner","model","stage","effort","tool","scope","alternate","needs"].every(k => s[k] === j.steps[i][k])))
         throw new Error("job changed or is not queued");
       if (otherActive(data)) throw busyError(otherActive(data));
       return j;
@@ -2548,7 +2718,25 @@ async function runJob(id, check, perform, options = {}) {
       return { j, s };
     };
     validate(routeRead(file), start);
-    await check(routeText(original.request, 8000), plan.slice(start), original.check === undefined ? undefined : routeText(original.check, 500));
+    const preflight = () => check(routeText(original.request, 8000), plan.slice(start), original.check === undefined ? undefined : routeText(original.check, 500));
+    try { await preflight(); } catch (err) {
+      // Only a positively identified missing executable, before any step starts.
+      // Never treat a denial, quota, authentication or sandbox failure as a missing client.
+      const s=plan[0];
+      if (!options.auto || start!==0 || !s.alternate || err.code!=="CLIENT_MISSING" || err.client!==s.tool ||
+          plan.slice(1).some(other=>other.tool===s.tool)) throw err;
+      routeChange(file,data=>{
+        const j=validate(data,0);
+        if (!data.included.includes(s.alternate)) throw err;
+        j.reassigned=s.alternate;
+        j.steps=jobPlan(j);
+        return true;
+      });
+      original.reassigned=s.alternate;
+      plan[0]=jobPlan(original)[0];
+      validate(routeRead(file),0);
+      await preflight();
+    }
     for (let i = start; i < plan.length; i++) {
       subscriptionLogin(plan[i].owner);
       const previous = routeChange(file, data => {
@@ -2577,7 +2765,8 @@ async function runJob(id, check, perform, options = {}) {
       routeChange(file, data => {
         const j = find(data), s = j && pendingStep(j);
         if (!s || j.runner !== process.pid) return null;
-        if (s.state === "running") endStep(s, "failed", reason); else s.result = reason;
+        if (err.denial) s.denial=err.denial;
+        if (s.state === "running" || s.denial) endStep(s, "failed", reason); else s.result = reason;
         delete j.runner; j.parked = true;
         return true;
       });
@@ -2599,9 +2788,9 @@ function startJob(id, options) {
 // ───────────────────────────── CLI ─────────────────────────────
 const V = "value", B = "boolean";
 const FLAGS = {
-  run: { "included-only": B, stdin:B, check:V, job:V },
-  trial: { "included-only": B, "tap-stdin": B }, router: { included: V, auto:B, global:B }, route: { "dry-run": B, stdin: B, check: V }, worker: { wait: V },
-  finish: { failed: B, stdin: B }, jobs: { stopped: B, wait: V },
+  run: { "included-only": B, stdin:B, check:V, job:V, plan:V },
+  trial: { "included-only": B, "tap-stdin": B }, router: { included: V, auto:B, global:B }, route: { "dry-run": B, stdin: B, check: V, plan: V }, worker: { wait: V, job: V },
+  finish: { failed: B, denied: B, stdin: B }, jobs: { stopped: B, wait: V },
   install: { lang: V, tools: V, node: V, mcp: B, "no-mcp": B, cloud: B, "no-cloud": B, skills: B, "no-skills": B, "no-hooks": B, "no-open": B, yes: B },
   uninstall: { yes: B }, init: { git: V }, doctor: { cwd: V }, status: {}, where: { cwd: V }, recall: {}, version: {},
   context: { tool: V, cwd: V }, log: { tool: V, title: V, done: V, next: V, notes: V, task: V, cwd: V },
@@ -2645,8 +2834,8 @@ const USAGE = `samebrain ${VERSION} — one memory for Cursor, Claude Code and C
   samebrain router [--global] [on --included opus,astra,fable [--auto] | off]    only after verifying included use and paid extras off
   samebrain router inherit                                remove the current project's override
   samebrain trial <id> --included-only [--tap-stdin]       isolated queue demo, requires provider extras off
-  samebrain route [--dry-run] [--check COMMAND] <text or --stdin>  plan locally or enqueue for existing sessions
-  samebrain worker [--wait 0..300] | finish <id> <step> [--failed] <text or --stdin>
+  samebrain route [--dry-run] [--plan stage:owner,...] [--check COMMAND] <text or --stdin>  plan locally or enqueue for existing sessions
+  samebrain worker [--wait 0..300 | --job DEVICE_ID] | finish <id> <step> [--failed] <text or --stdin> | finish <id> <step> --denied
   samebrain jobs [id [--wait 0..300]] | jobs retry|remove <id> [--stopped]
   samebrain install [--lang en|ar] [--tools cursor,claude,codex] [--node <path>] [--[no-]mcp] [--[no-]cloud] [--[no-]skills] [--no-hooks] [--no-open]
   samebrain doctor | status | where | context [--tool codex] [--cwd DIR] | recall [words]
@@ -2673,13 +2862,24 @@ async function main() {
     if (process.env.SAMEBRAIN_WORKER && ["router","run","route","trial","worker","finish"].includes(cmd))
       throw new Error("nested routing disabled inside a Samebrain worker");
     if (cmd === "run" || cmd === "route") {
-      if (cmd === "run" && (!flags["included-only"] || (flags.job !== undefined && (!flags.job || flags.stdin || pos.length || flags.check !== undefined))))
+      if (cmd === "run" && (!flags["included-only"] || (flags.job !== undefined && (!flags.job || flags.stdin || pos.length || flags.plan !== undefined || flags.check !== undefined))))
         throw new UsageError("run --included-only <request or --stdin or --job ID>");
       const job = flags.job ? {id:flags.job} : cmdRouter("route", {...flags, run:cmd==="run"}, pos);
-      if (job.preview || job.duplicate) return console.log(JSON.stringify(job,null,2));
+      if (job.preview || job.duplicate || job.liveOnly) {
+        if (!job.preview && job.stop) {
+          console.error("SAMEBRAIN_STOP "+job.id+" — inspect jobs and stop. No direct execution or permission changes.");
+          if (job.liveOnly || job.steps.some(step=>step.denial)) process.exitCode=1;
+        }
+        return console.log(JSON.stringify(job,null,2));
+      }
       if (cmd === "route" && routeRead(routePath(commandProject(process.cwd()))).auto !== true) return console.log(JSON.stringify(job,null,2));
       console.error("Samebrain job "+job.id);
-      const result = await startJob(job.id, {auto:cmd==="route", retry:flags.job !== undefined});
+      let result;
+      try { result = await startJob(job.id, {auto:cmd==="route", retry:flags.job !== undefined}); }
+      catch (err) {
+        console.error("SAMEBRAIN_STOP "+job.id+" — inspect jobs, report the reason and stop. No direct execution or permission changes.");
+        throw err;
+      }
       console.log(JSON.stringify(result,null,2));
     }
     else if (["router", "worker", "finish", "jobs"].includes(cmd)) console.log(JSON.stringify(cmdRouter(cmd, flags, pos), null, 2));
@@ -2709,4 +2909,4 @@ async function main() {
   }
 }
 if (require.main === module) main();
-module.exports = { runJob, runTrial:runJob, parseToml, tomlEditServers, tTable, ADAPTERS, syncScope, hash, stable, parseSessions, parseQueue, parseClaudeList, routePlan, projectRoot, storeFor, protocol, backup, VERSION };
+module.exports = { runJob, runTrial:runJob, parseToml, tomlEditServers, tTable, ADAPTERS, syncScope, hash, stable, parseSessions, parseQueue, parseClaudeList, routePlan, sessionPlan, adbStatus, projectRoot, storeFor, protocol, backup, VERSION };

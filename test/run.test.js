@@ -21,9 +21,15 @@ function automatic(t) {
   const stub=write(s.home,"driver.cjs",`
     const mod=require(${JSON.stringify(require.resolve("../bin/subscription-run"))});
     mod.driver=({checkCommand})=>({
-      check:async()=>{ if(process.env.PREFLIGHT) throw Error(process.env.PREFLIGHT); },
+      check:async(_request,steps)=>{
+        if(process.env.MISSING===steps[0].tool)
+          throw Object.assign(Error("missing client"),{code:"CLIENT_MISSING",client:steps[0].tool});
+        if(process.env.PREFLIGHT) throw Error(process.env.PREFLIGHT);
+      },
       perform:async(s,request,previous,onWorker)=>{
         onWorker(process.pid);
+        if(process.env.DENIAL) throw require(${JSON.stringify(require.resolve("../bin/subscription-runtime"))})
+          .denied("Claude",[{tool_name:"Bash",reason:"policy secret42",tool_input:{command:"secret42"}}]);
         if(process.env.STOP===s.stage) throw Error(process.env.REASON||"stopped");
         return {result:process.env.ANSWER??s.stage+" ok",receipt:{engine:s.tool,check:checkCommand}};
       }
@@ -309,4 +315,50 @@ test("automatic route starts only enabled stages in order and passes each report
   assert.equal(cli("route","Review dependencies").state,"done");
   cli("router","off");
   assert.equal(cli("route","Review dependencies").state,"blocked");
+});
+
+test("session choices survive scheduling and only a missing client can activate the approved alternate",t=>{
+  const {ok,run}=automatic(t);
+  const spec="analysis:fable+astra";
+  const submit=text=>["route","--plan",spec,text];
+  const job=ok(submit("Review dependencies"),{MISSING:"claude"});
+  assert.equal(job.planner,"session");
+  assert.equal(job.state,"done");
+  assert.equal(job.steps[0].owner,"astra");
+  assert.deepEqual(job.steps[0].reroute,{from:"fable",reason:"client_missing"});
+  assert.equal(run(submit("Review code"),{PREFLIGHT:"quota unknown"}).status,1);
+  assert.equal(ok(["jobs"]).at(-1).steps[0].owner,"fable");
+  ok(["router","on","--included","fable","--auto"]);
+  assert.equal(run(submit("Review imports"),{MISSING:"claude"}).status,1);
+  assert.equal(ok(["jobs"]).at(-1).steps[0].owner,"fable");
+});
+test("structured denial stops the queue without replay, leakage or failover",t=>{
+  const {ok,run}=automatic(t);
+  const args=["route","--plan","analysis:fable+astra,implementation:opus","Review and implement a feature"];
+  const r=run(args,{DENIAL:"1"});
+  assert.equal(r.status,1);
+  assert.match(r.stderr,/SAMEBRAIN_STOP/);
+  const [job]=ok(["jobs"]);
+  assert.equal(job.stop,true);
+  assert.equal(job.steps[1].state,"queued");
+  assert.equal(job.steps[0].owner,"fable");
+  assert.deepEqual(job.steps[0].denial,{engine:"Claude",tools:["Bash"],reasons:["policy"],count:1});
+  assert.doesNotMatch(r.stderr+JSON.stringify(job),/secret42/);
+  for (const retry of [args,["jobs","retry",job.id],["run","--included-only","--job",job.id]])
+    assert.equal(run(retry).status,1);
+  assert.equal(ok(["jobs"]).length,1);
+});
+test("an existing 4.0.1 denial remains stopped without inventing a tool name",t=>{
+  const {run,ok,edit}=automatic(t);
+  run(["route","Review files"],{STOP:"analysis",REASON:"A Claude tool was denied"});
+  edit(data=>{delete data.jobs[0].steps[0].denial;});
+  const [job]=ok(["jobs"]);
+  assert.deepEqual(job.steps[0].denial.tools,["unknown"]);
+  assert.equal(run(["jobs","retry",job.id]).status,1);
+});
+test("nonzero native exits preserve structured denials without command text",async()=>{
+  const event=JSON.stringify({type:"item.completed",item:{type:"command_execution",status:"declined",command:"private42"}});
+  const script="console.log("+JSON.stringify(event)+");process.exitCode=1";
+  await assert.rejects(call(process.execPath,["-e",script,"--","--json"],""),
+    e=>e.denial?.tools[0]==="command_execution" && !/private42/.test(e.message));
 });
